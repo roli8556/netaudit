@@ -6,6 +6,8 @@ it may need (trust a device seen for the first time?)."""
 from collections.abc import Callable
 from types import TracebackType
 
+from netmiko import BaseConnection, ConnectHandler
+
 from netaudit.host import Host
 
 # Asks the user whether to trust a device seen for the first time.
@@ -31,16 +33,37 @@ class Connection:
         self.confirm_host_key = confirm_host_key
         # Set when a device's unknown public key was accepted, for the caller to store on the host
         self.new_host_public_key: str | None = None
+        self._session: BaseConnection | None = None  # the open Netmiko session, None when closed
 
     def __enter__(self) -> "Connection":
-        """Connect, check the device's identity, log in and turn off paging. Returns this Connection."""
-        raise NotImplementedError("Connecting is not written yet")
+        """Connect, log in and turn off paging. Returns this Connection.
+
+        For now every device is refused: no stored public keys are loaded yet, and unknown devices are rejected."""
+        # ConnectHandler connects right away. Netmiko raises its own errors if that fails.
+        self._session = ConnectHandler(
+            device_type="cisco_ios",
+            host=self.host.ip,
+            port=self.port,
+            username=self.host.ssh_username,
+            password=self.host.ssh_password,
+            secret=self.host.enable_password or "",  # Netmiko wants text, "" means no enable password
+            conn_timeout=self.timeout,
+            use_keys=False,  # log in with the password only, never the user's own SSH key files
+            allow_agent=False,  # or the keys in the user's SSH agent
+            ssh_strict=True,  # refuse unknown devices, never Netmiko's default "accept anything"
+        )
+        return self
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
     ) -> None:
-        """Close the session, also when the 'with' block ended with an error."""
-        raise NotImplementedError("Closing is not written yet")
+        """Close the session, also when the 'with' block ended with an error.
+
+        The three arguments say why the block ended (all None if it ended normally). Closing doesn't
+        depend on that, so they're not used. Returns None, so an error from the block isn't hidden."""
+        if self._session is not None:
+            self._session.disconnect()
+            self._session = None
 
     def run(self, command: str) -> str:
         """Send one read-only command and return its output as text."""

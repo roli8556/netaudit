@@ -83,10 +83,10 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 474 passed.
+  Expected: 477 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S3, the structure of `Connection` in `netaudit/connection.py` (stores its arguments, the rest raises NotImplementedError).
-- Next step: S4, connecting and closing. Plan it first.
+- Last finished step: S4, a small `__enter__` (ConnectHandler, password only, `ssh_strict=True` so every device is refused for now) and `__exit__` (disconnect).
+- Next session: review `connection.py` together until it all makes sense to me. Then plan the next small piece.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -107,7 +107,8 @@ Update this section in the commit of every step.
 - [x] S1. Netmiko (pinned, with its dependencies) in the venv and requirements.txt
 - [x] S2. `Host.ssh_host_public_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
 - [x] S3. Structure of `Connection` (`netaudit/connection.py`): a context manager, host, port, timeout, confirm function
-- [ ] S4. Connect and close (`__enter__`, `__exit__`) with Netmiko and the project's port and timeout
+- [x] S4. Connect and close (`__enter__`, `__exit__`), the small version. Not yet, each its own step: load the stored
+  public key, ask or accept unknown devices, our own error classes, close a session that fails halfway through connecting
 - [ ] S5. Host key policy: unknown key = accept or ask through the confirm function, changed key = always refused
 - [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
@@ -154,7 +155,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/scans/scans.py`: Scan, the base class of all scans, and SCAN_TYPES.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
-- `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Only the structure so far.
+- `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects and closes, `run` not yet.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
