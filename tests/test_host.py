@@ -2,7 +2,10 @@
 
 import pytest
 
-from netaudit.host import Host, is_valid_hostname
+from netaudit.host import Host, is_valid_host_key, is_valid_hostname
+
+# A real Ed25519 public key. Its private key was thrown away, so it can never be used to log in anywhere.
+TEST_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILXn3Hs0KR+nnYaizLQC/nWHbFC0nEARO5iYEhJYzrhv"
 
 
 def test_host_stores_its_fields() -> None:
@@ -193,3 +196,43 @@ def test_invalid_available_commands_raise(commands: object) -> None:
     """Available commands are None or a list of text."""
     with pytest.raises(ValueError):
         Host("192.0.2.11", "auditor", "fake-login", available_commands=commands)  # type: ignore[arg-type]
+
+
+def test_host_key_starts_as_not_stored() -> None:
+    """The host key is stored on the first connection, so a new host has none."""
+    assert Host("192.0.2.11", "auditor", "fake-login").ssh_host_key is None
+
+
+def test_valid_host_key_is_accepted() -> None:
+    """A key in known_hosts form, "type base64", is accepted by the function and by Host."""
+    assert is_valid_host_key(TEST_HOST_KEY)
+    assert Host("192.0.2.11", "auditor", "fake-login", ssh_host_key=TEST_HOST_KEY).ssh_host_key == TEST_HOST_KEY
+
+
+def test_host_from_old_hosts_file_loads_without_a_host_key() -> None:
+    """A host saved before ssh_host_key existed has no such key in its dict, and gets None."""
+    old_data = {"ip": "192.0.2.11", "ssh_username": "auditor", "ssh_password": "fake-login"}
+    assert Host(**old_data).ssh_host_key is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "",
+        "ssh-ed25519",  # no key data
+        "AAAAC3NzaC1lZDI1NTE5",  # no type
+        "ssh-dss AAAAB3NzaC1kc3M=",  # DSA, broken and not accepted
+        "rsa AAAAB3NzaC1yc2E=",  # unknown type
+        "ssh-ed25519 not*base64",  # character outside base64
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE",  # wrong length for base64
+        "ssh-ed25519 AAAA AAAA",  # three parts
+        "ssh-ed25519  AAAAC3NzaC1lZDI1NTE5",  # two spaces
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\nreload",  # line break
+        5,  # not text
+    ],
+)
+def test_invalid_host_key_is_rejected(key: object) -> None:
+    """Anything that isn't "type base64" with a known type is rejected, by the function and by Host."""
+    assert not is_valid_host_key(key)
+    with pytest.raises(ValueError, match="Invalid SSH host key"):
+        Host("192.0.2.11", "auditor", "fake-login", ssh_host_key=key)  # type: ignore[arg-type]

@@ -83,10 +83,10 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 458 passed.
+  Expected: 472 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S1, Netmiko 4.8.0 and its dependencies in the venv and requirements.txt.
-- Next step: S2, `Host.ssh_host_key`.
+- Last finished step: S2, `Host.ssh_host_key` and `is_valid_host_key`.
+- Next step: S3, the host key policy in `netaudit/connection.py`.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -105,7 +105,7 @@ Update this section in the commit of every step.
 
 ### In progress: Milestone 2, SSH to one device and print `show version`
 - [x] S1. Netmiko (pinned, with its dependencies) in the venv and requirements.txt
-- [ ] S2. `Host.ssh_host_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
+- [x] S2. `Host.ssh_host_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
 - [ ] S3. Host key policy (`netaudit/connection.py`): unknown key = accept or ask through a callback, changed key = always refused
 - [ ] S4. `Connection`: a context manager around Netmiko with our policy, the stored key, and the project's port and timeout
 - [ ] S5. `conn.run(command)`: only commands from a fixed `ALLOWED_COMMANDS`
@@ -148,7 +148,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   `is_safe_folder_name` and `make_printable`.
 - `netaudit/project.py`: ProjectConfig (settings) and Project (path, config, enc_handler, hosts, scans, log, issues;
   create, load, add and remove hosts). SALT_FILE is the salt file's name.
-- `netaudit/host.py`: Host, one device with its SSH login, privilege level and available commands.
+- `netaudit/host.py`: Host, one device with its SSH login, host key, privilege level and available commands.
+  `is_valid_hostname` and `is_valid_host_key` (also for checking device data later).
 - `netaudit/scans/scans.py`: Scan, the base class of all scans, and SCAN_TYPES.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
