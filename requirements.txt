@@ -14,3 +14,23 @@ cryptography==50.0.2
 # Needed by cryptography
 cffi==2.1.1
 pycparser==3.12
+
+# SSH to Cisco devices: handles prompts, paging and enable mode.
+# Pinned: connection.py overrides its internal _build_ssh_client, check it after every upgrade.
+netmiko==4.8.0
+
+# Needed by netmiko
+paramiko==5.1.0        # the SSH protocol itself (netmiko is built on it)
+ntc_templates==9.4.0   # ready-made TextFSM templates for parsing Cisco show commands
+textfsm==2.1.1         # the engine that runs those templates
+scp==0.16.2            # file copy over SSH
+pyserial==3.5          # console cable connections
+PyYAML==6.0.4          # reads YAML settings files
+rich==15.0.0           # coloured terminal output
+markdown-it-py==4.3.0  # needed by rich
+mdurl==0.1.2           # needed by markdown-it-py
+
+# Needed by paramiko
+bcrypt==5.0.0          # reads password-protected SSH key files
+PyNaCl==1.6.2          # Ed25519 keys
+invoke==3.0.3          # paramiko's optional command runner

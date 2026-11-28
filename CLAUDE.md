@@ -81,16 +81,12 @@ tested and committed before the next.
 Update this section in the commit of every step.
 
 ### Start here next session
-- Branch: `feature/project-model`. Milestone 1 is not merged to `main`.
+- Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
   Expected: 458 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: B4 to B9 in one step (started by me, finished together): Project holds `enc_handler` and
-  encrypts config, hosts, scans and every log line. The menu asks for the project password.
-- Then B10: the encrypted files are named `.enc`, and .gitignore covers them and `project.salt`. Part B is done.
-- Part E (recent projects) is skipped for now (decided by me, 2026-11-28).
-- Milestone 1 is done (A, B, C, D; E skipped). I merge `feature/project-model` into `main` myself.
-- Next step: Milestone 2 on a new branch (e.g. `feature/ssh-connect`): plan it first.
+- Last finished step: S1, Netmiko 4.8.0 and its dependencies in the venv and requirements.txt.
+- Next step: S2, `Host.ssh_host_key`.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -105,8 +101,18 @@ Update this section in the commit of every step.
 
 ### Done
 - Milestone 0: project skeleton (venv, .gitignore, main.py, pytest, tests folder).
+- Milestone 1: encrypted projects (details below; E skipped).
 
-### In progress: Milestone 1, encrypted projects
+### In progress: Milestone 2, SSH to one device and print `show version`
+- [x] S1. Netmiko (pinned, with its dependencies) in the venv and requirements.txt
+- [ ] S2. `Host.ssh_host_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
+- [ ] S3. Host key policy (`netaudit/connection.py`): unknown key = accept or ask through a callback, changed key = always refused
+- [ ] S4. `Connection`: a context manager around Netmiko with our policy, the stored key, and the project's port and timeout
+- [ ] S5. `conn.run(command)`: only commands from a fixed `ALLOWED_COMMANDS`
+- [ ] S6. Menu: show version of a host, log a summary, save a new host key
+- [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
+
+### Milestone 1, encrypted projects (done)
 Goal: start netaudit, create or load an encrypted project from a menu, add and show hosts.
 Order: A, C, D (structure), then B (encryption), then E.
 - [x] A. Project model
@@ -249,6 +255,11 @@ Order: A, C, D (structure), then B (encryption), then E.
 - An older copy of a file put back in its place isn't noticed either.
 
 ### Notes for Milestone 2
+- Netmiko, not plain Paramiko (decided by me): it handles prompts, paging and enable, and ntc-templates
+  can parse show commands later. Milestone 4's first parser is still written by hand, to learn how.
+- Host keys are stored on Host, so in the encrypted hosts.enc (decided by me). No plain-text known_hosts file.
+- Netmiko's default for an unknown host key is AutoAddPolicy (accept anything). `connection.py` overrides
+  Netmiko's internal `_build_ssh_client` to use our policy and load keys from memory, so Netmiko stays pinned.
 - Privilege level: `show privilege` prints "Current privilege level is N". It is refused at level 0, so treat a
   refusal as level 0 or restricted. The prompt hints too: `>` = 0-1, `#` = 2-15.
 - Hostname: device output is untrusted. Check it against Cisco's rules (starts with a letter, letters, digits and
