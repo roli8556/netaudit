@@ -27,7 +27,8 @@ class Host:
     accept_unknown_host_key: bool = False
     # The device's public SSH key, "type base64" as in known_hosts, e.g. "ssh-rsa AAAA...". Proves the device
     # is the real one. Public, not a secret. None until the first connection stores it.
-    ssh_host_key: str | None = None
+    # SSH and Paramiko call it the "host key" (HostKeys, BadHostKeyException).
+    ssh_host_public_key: str | None = None
 
     def __post_init__(self) -> None:
         """Check host data for validity. Raises ValueError if invalid."""
@@ -69,8 +70,8 @@ class Host:
         # type() is not bool, so "yes" or 1 in a hosts.enc is refused instead of being taken as true
         if type(self.accept_unknown_host_key) is not bool:
             raise ValueError(f"Accept unknown host key must be True or False, got {self.accept_unknown_host_key!r}")
-        if self.ssh_host_key is not None and not is_valid_host_key(self.ssh_host_key):
-            raise ValueError(f"Invalid SSH host key: {self.ssh_host_key!r}")
+        if self.ssh_host_public_key is not None and not is_valid_host_public_key(self.ssh_host_public_key):
+            raise ValueError(f"Invalid SSH host public key: {self.ssh_host_public_key!r}")
 
 
 def is_valid_hostname(name: object) -> bool:
@@ -90,7 +91,7 @@ def is_valid_hostname(name: object) -> bool:
     return True
 
 
-def is_valid_host_key(key: object) -> bool:
+def is_valid_host_public_key(key: object) -> bool:
     """Return True if key looks like an SSH public key: "type base64", as in a known_hosts file.
 
     The type must be one of HOST_KEY_TYPES and the second part valid base64. Whether the key itself
