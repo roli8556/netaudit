@@ -109,7 +109,7 @@ Update this section in the commit of every step.
 - [x] S3. Structure of `Connection` (`netaudit/connection.py`): a context manager, host, port, timeout, confirm function
 - [ ] S4. Connect and close (`__enter__`, `__exit__`) with Netmiko and the project's port and timeout
 - [ ] S5. Host key policy: unknown key = accept or ask through the confirm function, changed key = always refused
-- [ ] S6. `connection.run(command)`: which commands may be sent (see Not decided yet)
+- [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
 
@@ -171,6 +171,12 @@ Order: A, C, D (structure), then B (encryption), then E.
 - Later more, for example topology.
 
 ### Decided
+- Commands are two plain sets in the code (decided by me): `READ_COMMANDS` (read-only, always allowed) and
+  `CHANGE_COMMANDS` (change the device), plus a bool that allows changes, off by default, changed in the menu.
+  Never commands from a project file or device output: `available_commands` is information only.
+  Milestone 2 builds only `READ_COMMANDS`. The bool and `CHANGE_COMMANDS` come with Milestone 9.
+  Proposed, not decided yet: the bool is for the session only (never saved, every load starts read-only),
+  and every change is still confirmed (the bool is the first gate, not the only one).
 - All project files are encrypted, except `project.salt`. JSON inside the encryption.
 - Only Project holds the EncHandler (decided by me). ProjectConfig, ProjectLog and Scan get it as an argument
   of the method that reads or writes, and never keep it.
@@ -241,8 +247,6 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `repr=False` only protects printing. `asdict()` includes passwords, so never print or log its result.
 
 ### Not decided yet
-- Which commands `run` may send: a fixed `ALLOWED_COMMANDS` in the code (my earlier decision, and the security
-  requirement: read-only, never from a project file), or based on `available_commands`. To decide at S6.
 - Whether one damaged scan should stop the whole project from loading, as it does now.
 - Whether device names may show in file names under `configs/` once files are encrypted (Milestone 3).
 - Deleting projects: in the project.py docstring, not planned yet.
