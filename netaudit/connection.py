@@ -83,24 +83,33 @@ class Connection:
 
 
 class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
-    """Decides about a device whose public key isn't stored yet (the first connection).
+    """Decides whether to trust the public key a device sends, on every connection.
 
-    Paramiko compares a stored key itself and refuses one that changed, so this is only asked
-    about unknown keys. Returning accepts the key, raising refuses it and stops the connection."""
+    netaudit loads no keys into Paramiko, so Paramiko asks this policy every time, and all the rules are here:
+    a stored key must match exactly, a changed one is always refused, and an unknown one is trusted by the
+    project setting or the user. Returning accepts the key, raising refuses it and stops the connection."""
 
     def __init__(self, connection: Connection) -> None:
         """Keep the Connection: its settings decide, and an accepted key is recorded on it."""
         self.connection = connection
 
     def missing_host_key(self, client: paramiko.SSHClient, hostname: str, key: paramiko.PKey) -> None:
-        """Accept the key if the project trusts unknown keys or the user says yes, else raise SSHException.
+        """Accept the key if it is the stored one, or if it is unknown and the project or the user trusts it.
+        Else raise SSHException.
 
         Called by Paramiko. hostname is not used: with a port other than 22 it is "[ip]:port", and the
-        host's own IP is what the user knows. An accepted key is put in connection.new_host_public_key."""
+        host's own IP is what the user knows. An accepted unknown key is put in connection.new_host_public_key."""
         ip = self.connection.host.ip
         key_text = f"{key.get_name()} {key.get_base64()}"  # "type base64", as Host stores it
         if not is_valid_host_public_key(key_text):  # same rule as Host, so e.g. ssh-dss is refused here too
             raise paramiko.SSHException(f"Host key of {ip} has a type netaudit doesn't accept: {key.get_name()}")
+        stored = self.connection.host.ssh_host_public_key
+        if stored is not None:
+            if key_text == stored:
+                return  # the same key as before: the real device
+            # Never asked and never trusted by the setting: someone may be posing as the device (MITM)
+            raise paramiko.SSHException(f"Host key of {ip} CHANGED since it was stored: possible man-in-the-middle")
+        # Nothing stored yet: the first connection
         if self.connection.accept_unknown_host_keys:
             trusted = True
         elif self.connection.confirm_host_key is not None:

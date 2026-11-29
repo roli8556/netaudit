@@ -83,10 +83,10 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 481 passed.
+  Expected: 484 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S5a, `HostKeyPolicy` in connection.py (decides about unknown keys, records an accepted one). Not used by a real connection yet.
-- Next: S5b, override Netmiko's `_build_ssh_client` to load the stored key and use HostKeyPolicy.
+- Last finished step: S5b1, `HostKeyPolicy` also checks the stored key (same = accept, changed = always refused). Not used by a real connection yet.
+- Next: S5b2, `NetauditSSH` (subclass of CiscoIosSSH) swaps in HostKeyPolicy in `_build_ssh_client`, and `__enter__` uses it.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -107,11 +107,13 @@ Update this section in the commit of every step.
 - [x] S1. Netmiko (pinned, with its dependencies) in the venv and requirements.txt
 - [x] S2. `Host.ssh_host_public_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
 - [x] S3. Structure of `Connection` (`netaudit/connection.py`): a context manager, host, port, timeout, confirm function
-- [x] S4. Connect and close (`__enter__`, `__exit__`), the small version. Not yet, each its own step: load the stored
-  public key, ask or accept unknown devices, our own error classes, close a session that fails halfway through connecting
+- [x] S4. Connect and close (`__enter__`, `__exit__`), the small version. Not yet, each its own step: our own error
+  classes, close a session that fails halfway through connecting. (Loading the stored key into Paramiko is not needed:
+  the Host carries it into Connection, and HostKeyPolicy compares it.)
 - [x] Moved the trust-unknown-keys bool to `ProjectConfig.accept_unknown_host_keys` (before S5, which uses it)
 - [ ] S5. Host key policy: unknown key = accept (project setting) or ask through the confirm function, changed key = always refused.
-  [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [ ] S5b: use it and the stored key in `_build_ssh_client`.
+  [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [x] S5b1: the policy checks stored keys too.
+  [ ] S5b2: `NetauditSSH` uses the policy in `_build_ssh_client`, `__enter__` creates it, `system_host_keys`/`alt_host_keys` False.
 - [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
@@ -275,7 +277,9 @@ Order: A, C, D (structure), then B (encryption), then E.
   can parse show commands later. Milestone 4's first parser is still written by hand, to learn how.
 - Host keys are stored on Host, so in the encrypted hosts.enc (decided by me). No plain-text known_hosts file.
 - Netmiko's default for an unknown host key is AutoAddPolicy (accept anything). `connection.py` overrides
-  Netmiko's internal `_build_ssh_client` to use our policy and load keys from memory, so Netmiko stays pinned.
+  Netmiko's internal `_build_ssh_client` to swap in our policy, so Netmiko stays pinned. No keys are loaded into
+  Paramiko, so it asks HostKeyPolicy on every connection, and the policy compares the stored key itself (decided by me:
+  all trust rules in one readable place). Cost: Paramiko can't prefer the stored key type, fine for a single-key Cisco device.
 - Privilege level: `show privilege` prints "Current privilege level is N". It is refused at level 0, so treat a
   refusal as level 0 or restricted. The prompt hints too: `>` = 0-1, `#` = 2-15.
 - Hostname: device output is untrusted. Check it against Cisco's rules (starts with a letter, letters, digits and

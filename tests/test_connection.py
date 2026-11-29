@@ -127,10 +127,11 @@ class RecordingConfirm:
         return self.answer
 
 
-def policy_for(accept: bool, confirm: Any) -> HostKeyPolicy:
-    """Return a HostKeyPolicy for a Connection to 192.0.2.11 with these settings."""
-    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, accept, confirm)
-    return HostKeyPolicy(connection)
+def policy_for(accept: bool, confirm: Any, stored_key: paramiko.PKey | None = None) -> HostKeyPolicy:
+    """Return a HostKeyPolicy for a Connection to 192.0.2.11 with these settings, and stored_key stored on the host."""
+    stored = f"{stored_key.get_name()} {stored_key.get_base64()}" if stored_key is not None else None
+    host = Host("192.0.2.11", "auditor", "fake-login", ssh_host_public_key=stored)
+    return HostKeyPolicy(Connection(host, 22, 10, accept, confirm))
 
 
 def test_project_setting_accepts_without_asking() -> None:
@@ -185,5 +186,24 @@ def test_a_key_type_netaudit_doesnt_accept_is_refused_even_when_trusting_all() -
     policy = policy_for(True, confirm)
     with pytest.raises(paramiko.SSHException, match="ssh-dss"):
         policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", FakeDsaKey())  # type: ignore[arg-type]
+    assert confirm.calls == []
+    assert policy.connection.new_host_public_key is None
+
+def test_the_stored_key_is_accepted_without_asking_or_recording() -> None:
+    """The device sends the key stored on the host: it is the real device, so it connects quietly."""
+    confirm = RecordingConfirm(False)
+    key = new_device_key()
+    policy = policy_for(False, confirm, stored_key=key)
+    policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", key)
+    assert confirm.calls == []
+    assert policy.connection.new_host_public_key is None  # nothing new to store
+
+
+def test_a_changed_key_is_refused_even_when_trusting_all_and_the_user_says_yes() -> None:
+    """A key that differs from the stored one could be a MITM: refused, nobody asked, nothing recorded."""
+    confirm = RecordingConfirm(True)
+    policy = policy_for(True, confirm, stored_key=new_device_key())
+    with pytest.raises(paramiko.SSHException, match="CHANGED"):
+        policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", new_device_key())  # a different key
     assert confirm.calls == []
     assert policy.connection.new_host_public_key is None

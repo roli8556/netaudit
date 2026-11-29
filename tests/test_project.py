@@ -204,6 +204,17 @@ def test_available_commands_survive_save_and_load(
     assert created.hosts[0].available_commands == commands
 
 
+def test_ssh_host_public_key_survives_save_and_load(created: Project, host: Host) -> None:
+    """A stored device key is saved in hosts.enc and loaded back, so the next connection can compare it."""
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILXn3Hs0KR+nnYaizLQC/nWHbFC0nEARO5iYEhJYzrhv"
+    host.ssh_host_public_key = key
+    created.hosts = [host]
+    created.save_hosts()
+    created.hosts = []
+    created.load_hosts()
+    assert created.hosts[0].ssh_host_public_key == key
+
+
 def test_hosts_with_the_old_accept_field_are_damaged(created: Project) -> None:
     """The setting moved to ProjectConfig, so a hosts.enc that still has it on a host doesn't load."""
     write_encrypted(
