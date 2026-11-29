@@ -7,7 +7,8 @@ from collections.abc import Callable
 from types import TracebackType
 
 import paramiko
-from netmiko import BaseConnection, ConnectHandler
+from netmiko import BaseConnection
+from netmiko.cisco.cisco_ios import CiscoIosSSH
 
 from netaudit.host import Host, is_valid_host_public_key
 
@@ -50,10 +51,12 @@ class Connection:
     def __enter__(self) -> "Connection":
         """Connect, log in and turn off paging. Returns this Connection.
 
-        For now every device is refused: no stored public keys are loaded yet, and unknown devices are rejected."""
-        # ConnectHandler connects right away. Netmiko raises its own errors if that fails.
-        self._session = ConnectHandler(
-            device_type="cisco_ios",
+        The device's public key is checked by HostKeyPolicy. A refused key raises paramiko.SSHException,
+        other failures (timeout, wrong password) raise Netmiko's own errors."""
+        # NetauditSSH connects right away, as Netmiko's ConnectHandler would (which can't create our class)
+        self._session = NetauditSSH(
+            HostKeyPolicy(self),
+            device_type="cisco_ios",  # Netmiko still uses it inside
             host=self.host.ip,
             port=self.port,
             username=self.host.ssh_username,
@@ -62,7 +65,11 @@ class Connection:
             conn_timeout=self.timeout,
             use_keys=False,  # log in with the password only, never the user's own SSH key files
             allow_agent=False,  # or the keys in the user's SSH agent
-            ssh_strict=True,  # refuse unknown devices, never Netmiko's default "accept anything"
+            # Replaced by HostKeyPolicy in NetauditSSH. If that ever failed, Netmiko would refuse every device,
+            # never fall back to its default "accept anything"
+            ssh_strict=True,
+            system_host_keys=False,  # never read keys from known_hosts files: they would skip HostKeyPolicy
+            alt_host_keys=False,
         )
         return self
 
@@ -121,3 +128,24 @@ class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
         if trusted is not True:  # only True trusts: a buggy confirm function returning "no" is truthy
             raise paramiko.SSHException(f"Unknown host key of {ip} was not trusted")
         self.connection.new_host_public_key = key_text
+
+class NetauditSSH(CiscoIosSSH):
+    """Netmiko's Cisco IOS SSH session, but every device key is checked by HostKeyPolicy.
+
+    Everything else (login, enable, paging, sending commands) is inherited from Netmiko unchanged."""
+
+    def __init__(self, host_key_policy: HostKeyPolicy, **netmiko_args: object) -> None:
+        """Keep the policy, then let Netmiko connect with netmiko_args (the same arguments ConnectHandler takes).
+
+        The policy is set first: Netmiko's __init__ connects, and _build_ssh_client needs it during that."""
+        self.host_key_policy = host_key_policy
+        super().__init__(**netmiko_args)
+
+    def _build_ssh_client(self) -> paramiko.SSHClient:
+        """Let Netmiko build its Paramiko client, then replace Netmiko's policy with ours. Called by Netmiko.
+
+        An override of Netmiko's internal method (Netmiko is pinned, so it doesn't change under us).
+        No keys are loaded into the client, so Paramiko asks the policy on every connection."""
+        client = super()._build_ssh_client()
+        client.set_missing_host_key_policy(self.host_key_policy)
+        return client

@@ -1,4 +1,4 @@
-"""Tests for netaudit/connection.py. No lab needed: ConnectHandler is replaced by FakeSession."""
+"""Tests for netaudit/connection.py. No lab needed: NetauditSSH is replaced by FakeSession, or doesn't connect."""
 
 import base64
 from typing import Any
@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from netaudit import connection as connection_module
-from netaudit.connection import Connection, HostKeyPolicy
+from netaudit.connection import Connection, HostKeyPolicy, NetauditSSH
 from netaudit.host import Host
 
 
@@ -19,10 +19,11 @@ def always_yes(ip: str, fingerprint: str) -> bool:
 
 
 class FakeSession:
-    """Stands in for Netmiko's session: remembers its arguments and whether it was closed."""
+    """Stands in for NetauditSSH: remembers its arguments and whether it was closed."""
 
-    def __init__(self, **netmiko_args: Any) -> None:
+    def __init__(self, host_key_policy: HostKeyPolicy, **netmiko_args: Any) -> None:
         """Remember the arguments instead of connecting."""
+        self.host_key_policy = host_key_policy
         self.args = netmiko_args
         self.disconnected = False
 
@@ -34,7 +35,7 @@ class FakeSession:
 @pytest.fixture
 def fake_connect(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Connection create a FakeSession instead of connecting with Netmiko."""
-    monkeypatch.setattr(connection_module, "ConnectHandler", FakeSession)
+    monkeypatch.setattr(connection_module, "NetauditSSH", FakeSession)
 
 
 def test_connection_keeps_what_it_needs_to_connect() -> None:
@@ -71,7 +72,32 @@ def test_entering_connects_with_the_hosts_login_and_safe_settings(fake_connect: 
             "use_keys": False,
             "allow_agent": False,
             "ssh_strict": True,
+            "system_host_keys": False,
+            "alt_host_keys": False,
         }
+
+
+def test_entering_gives_the_session_a_policy_for_this_connection(fake_connect: None) -> None:
+    """The session checks device keys with a HostKeyPolicy that reads this Connection's host and settings."""
+    with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None) as connection:
+        session = connection._session
+        assert isinstance(session, FakeSession)
+        assert isinstance(session.host_key_policy, HostKeyPolicy)
+        assert session.host_key_policy.connection is connection
+
+
+def test_netaudit_ssh_puts_our_policy_on_the_paramiko_client() -> None:
+    """_build_ssh_client gives Paramiko our policy instead of Netmiko's, and loads no keys from files.
+
+    auto_connect=False is Netmiko's own switch to create the session without connecting."""
+    policy = HostKeyPolicy(Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None))
+    session = NetauditSSH(
+        policy, device_type="cisco_ios", host="192.0.2.11", username="auditor", password="fake-login",
+        system_host_keys=False, alt_host_keys=False, auto_connect=False,
+    )
+    client = session._build_ssh_client()
+    assert client._policy is policy  # Paramiko keeps the policy in _policy
+    assert len(client.get_host_keys()) == 0  # no stored keys, so Paramiko asks the policy every time
 
 
 def test_leaving_the_with_block_closes_the_session(fake_connect: None) -> None:
