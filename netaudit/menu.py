@@ -79,7 +79,10 @@ class Menu:
             raise ValueError(f"{location} is not an existing folder")
         port = self.ask_number("SSH port [22]: ", 22)
         timeout = self.ask_number("SSH timeout in seconds [10]: ", 10)
-        config = ProjectConfig(name, ssh_port=port, ssh_timeout=timeout)
+        answer = input("Trust devices seen for the first time without asking? [y/N]: ").strip().lower()
+        if answer not in ("", "y", "n"):
+            raise ValueError(f"{answer!r} is not y or n")
+        config = ProjectConfig(name, ssh_port=port, ssh_timeout=timeout, accept_unknown_host_keys=(answer == "y"))
         # getpass, not ask: the password isn't shown while typing, and spaces at the ends are kept
         password = getpass(f"Project password (at least {MIN_PASSWORD_LENGTH} characters): ")
         if len(password) < MIN_PASSWORD_LENGTH:
@@ -128,17 +131,13 @@ class Menu:
         if not self.project.hosts:
             print("No hosts yet.")
             return
-        print(
-            f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}"
-            "Accept unknown key"
-        )
+        print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}Enable password")
         for number, host in enumerate(self.project.hosts, start=1):
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
             enable = "set" if host.enable_password is not None else "not set"
-            accept_key = "yes" if host.accept_unknown_host_key else "no"
-            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{accept_key}")
+            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable}")
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
@@ -263,7 +262,7 @@ class Menu:
                 print("Please press Enter or type q.", file=sys.stderr)
 
     def add_host_menu(self) -> None:
-        """Ask for a new host's IP, SSH login, enable password and host key choice, and add it to the open project.
+        """Ask for a new host's IP, SSH login and enable password, and add it to the open project.
 
         Enter at the enable password means the host has none (None).
         Raises ValueError for a bad answer or an IP that is already in the project (Host and
@@ -275,12 +274,7 @@ class Menu:
         password = getpass("SSH password: ")  # not stripped: spaces can be part of a password
         # Host refuses "" on purpose, so Enter has to become None here. Not stripped either.
         enable_password = getpass("Enable password (Enter for none): ") or None
-        answer = input("Accept an unknown SSH host key without asking? [y/N]: ").strip().lower()
-        if answer not in ("", "y", "n"):
-            raise ValueError(f"{answer!r} is not y or n")
-        host = Host(
-            ip, username, password, enable_password=enable_password, accept_unknown_host_key=(answer == "y")
-        )
+        host = Host(ip, username, password, enable_password=enable_password)
         self.project.add_host(host)
         print(f"Added host {host.ip}")
 

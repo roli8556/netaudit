@@ -36,6 +36,9 @@ class ProjectConfig:
     name: str
     ssh_port: int = 22
     ssh_timeout: int = 10
+    # True: when SSH meets a device whose public key isn't stored yet, trust it without asking the user.
+    # A key that changed since it was stored is always refused, whatever this says (could be a MITM).
+    accept_unknown_host_keys: bool = False
     created_time: str = field(default_factory=current_timestamp)
 
     def __post_init__(self) -> None:
@@ -49,6 +52,9 @@ class ProjectConfig:
             raise ValueError(f"SSH port must be a whole number from 1 to 65535, got {self.ssh_port!r}")
         if type(self.ssh_timeout) is not int or not 1 <= self.ssh_timeout <= 300:
             raise ValueError(f"SSH timeout must be a whole number of seconds from 1 to 300, got {self.ssh_timeout!r}")
+        # type() is not bool, so "yes" or 1 in a config.enc is refused instead of being taken as true
+        if type(self.accept_unknown_host_keys) is not bool:
+            raise ValueError(f"Accept unknown host keys must be True or False, got {self.accept_unknown_host_keys!r}")
         if not isinstance(self.created_time, str):
             raise ValueError(f"Created time must be text, got {self.created_time!r}")
         try:

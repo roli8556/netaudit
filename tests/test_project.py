@@ -37,6 +37,20 @@ def test_config_has_default_settings() -> None:
     assert config.name == "office"
     assert config.ssh_port == 22
     assert config.ssh_timeout == 10
+    assert config.accept_unknown_host_keys is False  # trusting unknown devices must be chosen
+
+
+@pytest.mark.parametrize("value", ["yes", "True", 1, 0, None])
+def test_accept_unknown_host_keys_must_be_a_bool(value: object) -> None:
+    """Only True and False: anything else, as from a damaged config.enc, is refused."""
+    with pytest.raises(ValueError, match="Accept unknown host keys"):
+        ProjectConfig("office", accept_unknown_host_keys=value)  # type: ignore[arg-type]
+
+
+def test_accept_unknown_host_keys_survives_save_and_load(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """True is saved in config.enc and loaded back as True."""
+    ProjectConfig("office", accept_unknown_host_keys=True).save(tmp_path / "config.enc", enc_handler)
+    assert ProjectConfig.load(tmp_path / "config.enc", enc_handler).accept_unknown_host_keys is True
 
 
 def test_each_config_gets_its_own_created_time() -> None:
@@ -190,24 +204,16 @@ def test_available_commands_survive_save_and_load(
     assert created.hosts[0].available_commands == commands
 
 
-def test_accept_unknown_host_key_survives_save_and_load(created: Project, host: Host) -> None:
-    """True is saved and loaded back as True."""
-    host.accept_unknown_host_key = True
-    created.hosts = [host]
-    created.save_hosts()
-    created.load_hosts()
-    assert created.hosts[0].accept_unknown_host_key is True
-
-
-def test_hosts_saved_without_accept_unknown_host_key_load_as_false(created: Project) -> None:
-    """A hosts.enc from before the field existed still loads, and trusts no unknown key."""
+def test_hosts_with_the_old_accept_field_are_damaged(created: Project) -> None:
+    """The setting moved to ProjectConfig, so a hosts.enc that still has it on a host doesn't load."""
     write_encrypted(
         created.path / "hosts.enc",
-        '[{"ip": "192.0.2.11", "ssh_username": "auditor", "ssh_password": "fake-login"}]',
+        '[{"ip": "192.0.2.11", "ssh_username": "auditor", "ssh_password": "fake-login",'
+        ' "accept_unknown_host_key": true}]',
         created.enc_handler,
     )
-    created.load_hosts()
-    assert created.hosts[0].accept_unknown_host_key is False
+    with pytest.raises(ValueError, match="hosts.enc is damaged"):
+        created.load_hosts()
 
 
 def test_load_hosts_without_a_file_gives_no_hosts(created: Project, host: Host) -> None:

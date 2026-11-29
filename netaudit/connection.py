@@ -12,24 +12,35 @@ from netaudit.host import Host
 
 # Asks the user whether to trust a device seen for the first time.
 # Gets the device's IP and its public key's fingerprint, returns True to trust it.
+# ConfirmHostKey is a just a short name for a type of function that takes two strings and returns a bool. Will be used to pass a function to the Connection constructor, so it can ask the user whether to trust a device seen for the first time.
 ConfirmHostKey = Callable[[str, str], bool]
 
 
 class Connection:
     """One SSH session to one host. Use it with 'with', so it is always closed:
 
-        with Connection(host, port, timeout, confirm_host_key) as connection:
+        with Connection(host, port, timeout, accept_unknown_host_keys, confirm_host_key) as connection:
             output = connection.run("show version")
     """
 
-    def __init__(self, host: Host, port: int, timeout: int, confirm_host_key: ConfirmHostKey | None) -> None:
+    def __init__(
+        self,
+        host: Host,
+        port: int,
+        timeout: int,
+        accept_unknown_host_keys: bool,
+        confirm_host_key: ConfirmHostKey | None,
+    ) -> None:
         """Keep what is needed to connect. Touches no network.
 
-        port and timeout come from the project's settings. confirm_host_key None means nobody can be
-        asked, so an unknown device is refused unless the host accepts unknown keys by itself."""
+        port, timeout and accept_unknown_host_keys come from the project's settings. accept_unknown_host_keys
+        True trusts a device seen for the first time without asking. confirm_host_key None means nobody can be
+        asked, so then an unknown device is refused unless accept_unknown_host_keys is True.
+        A key that changed since it was stored is always refused."""
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.accept_unknown_host_keys = accept_unknown_host_keys
         self.confirm_host_key = confirm_host_key
         # Set when a device's unknown public key was accepted, for the caller to store on the host
         self.new_host_public_key: str | None = None

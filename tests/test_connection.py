@@ -36,23 +36,24 @@ def fake_connect(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_connection_keeps_what_it_needs_to_connect() -> None:
     """Creating a Connection only stores its arguments: it doesn't connect yet."""
     host = Host("192.0.2.11", "auditor", "fake-login")
-    connection = Connection(host, 22, 10, always_yes)
+    connection = Connection(host, 22, 10, True, always_yes)
     assert connection.host is host
     assert connection.port == 22
     assert connection.timeout == 10
+    assert connection.accept_unknown_host_keys is True
     assert connection.confirm_host_key is always_yes
 
 
 def test_connection_starts_without_a_new_host_public_key() -> None:
     """Nothing has been learned from the device before connecting."""
-    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, None)
+    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None)
     assert connection.new_host_public_key is None
 
 
 def test_entering_connects_with_the_hosts_login_and_safe_settings(fake_connect: None) -> None:
     """The session gets the host's login and the project's port and timeout, and never accepts unknown devices."""
     host = Host("192.0.2.11", "auditor", "fake-login", enable_password="fake-enable")
-    with Connection(host, 2222, 7, None) as connection:
+    with Connection(host, 2222, 7, False, None) as connection:
         session = connection._session
         assert isinstance(session, FakeSession)
         assert session.args == {
@@ -71,7 +72,7 @@ def test_entering_connects_with_the_hosts_login_and_safe_settings(fake_connect: 
 
 def test_leaving_the_with_block_closes_the_session(fake_connect: None) -> None:
     """__exit__ disconnects, so no session stays open on the device."""
-    with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, None) as connection:
+    with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None) as connection:
         session = connection._session
     assert isinstance(session, FakeSession) and session.disconnected
     assert connection._session is None
@@ -80,7 +81,7 @@ def test_leaving_the_with_block_closes_the_session(fake_connect: None) -> None:
 def test_an_error_in_the_with_block_still_closes_the_session_and_is_not_hidden(fake_connect: None) -> None:
     """__exit__ runs on the way out of an error, and the error carries on to the caller."""
     with pytest.raises(ValueError, match="inside the block"):
-        with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, None) as connection:
+        with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None) as connection:
             session = connection._session
             raise ValueError("inside the block")
     assert isinstance(session, FakeSession) and session.disconnected

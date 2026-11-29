@@ -111,24 +111,33 @@ def test_capital_q_also_exits(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_create_project_with_defaults(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """Name, location and Enter twice create the project with default settings, then q closes it."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    """Name, location and Enter three times create the project with default settings, then q closes it."""
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     menu = Menu()
     menu.create_project_menu()
     config = Project.load(tmp_path / "office", PROJECT_PASSWORD).config
     assert (config.name, config.ssh_port, config.ssh_timeout) == ("office", 22, 10)
+    assert config.accept_unknown_host_keys is False  # Enter means no
     out = capsys.readouterr().out
     assert "There is no way to recover a lost project password." in out
     assert "Project: office (0 hosts)" in out
     assert menu.project is None  # closed
 
 
-def test_create_project_with_own_port_and_timeout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Typed numbers replace the defaults."""
-    fake_input(monkeypatch, ["lab", str(tmp_path), "2222", "30", "q"])
+def test_create_project_with_own_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Typed answers replace the defaults."""
+    fake_input(monkeypatch, ["lab", str(tmp_path), "2222", "30", " Y ", "q"])
     Menu().create_project_menu()
     config = Project.load(tmp_path / "lab", PROJECT_PASSWORD).config
-    assert (config.ssh_port, config.ssh_timeout) == (2222, 30)
+    assert (config.ssh_port, config.ssh_timeout, config.accept_unknown_host_keys) == (2222, 30, True)
+
+
+def test_create_project_with_a_bad_trust_answer_creates_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Only y, n or Enter is accepted, and no folder is made otherwise."""
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "yes"])
+    with pytest.raises(ValueError, match="is not y or n"):
+        Menu().create_project_menu()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("password", ["", "short", "elevenchars"])
@@ -136,7 +145,7 @@ def test_create_project_with_a_short_password_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, password: str
 ) -> None:
     """A project password needs at least 12 characters, and nothing is created with a shorter one."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     fake_getpass(monkeypatch, [password, password])
     with pytest.raises(ValueError, match="at least 12 characters"):
         Menu().create_project_menu()
@@ -145,7 +154,7 @@ def test_create_project_with_a_short_password_creates_nothing(
 
 def test_create_project_with_exactly_12_characters_works(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """12 is the limit, so it is accepted, and that password opens the project."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     fake_getpass(monkeypatch, ["twelve-chars", "twelve-chars"])
     Menu().create_project_menu()
     assert Project.load(tmp_path / "office", "twelve-chars").config.name == "office"
@@ -155,7 +164,7 @@ def test_create_project_with_passwords_that_dont_match_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The second password must be the same as the first, so a typo can't lock the project for good."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     fake_getpass(monkeypatch, [PROJECT_PASSWORD, PROJECT_PASSWORD + "x"])
     with pytest.raises(ValueError, match="The passwords don't match"):
         Menu().create_project_menu()
@@ -166,7 +175,7 @@ def test_create_project_never_shows_the_password(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """The project password isn't printed, and no file in the project contains it."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     Menu().create_project_menu()
     captured = capsys.readouterr()
     assert PROJECT_PASSWORD not in captured.out + captured.err
@@ -179,7 +188,7 @@ def test_create_project_from_the_start_menu(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """Closing the new project returns to the start menu."""
-    fake_input(monkeypatch, ["1", "office", str(tmp_path), "", "", "q", "q"])
+    fake_input(monkeypatch, ["1", "office", str(tmp_path), "", "", "", "q", "q"])
     Menu().run()
     out = capsys.readouterr().out
     assert out.count("Start menu") == 2
@@ -210,7 +219,7 @@ def test_create_project_with_bad_port_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, port: str
 ) -> None:
     """A port that isn't a whole number from 1 to 65535 is refused, and no folder is made."""
-    fake_input(monkeypatch, ["office", str(tmp_path), port, ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), port, "", ""])
     with pytest.raises(ValueError):
         Menu().create_project_menu()
     assert list(tmp_path.iterdir()) == []
@@ -219,7 +228,7 @@ def test_create_project_with_bad_port_creates_nothing(
 def test_create_project_over_an_existing_one_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """An existing project folder is never overwritten."""
     Project.create(tmp_path / "office", ProjectConfig("office", ssh_port=2222), PROJECT_PASSWORD)
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     with pytest.raises(FileExistsError):
         Menu().create_project_menu()
     assert Project.load(tmp_path / "office", PROJECT_PASSWORD).config.ssh_port == 2222
@@ -322,16 +331,15 @@ def test_show_hosts_without_hosts(
 def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], saved: Project) -> None:
     """Each host is a row with - for what isn't read yet, and no password appears anywhere."""
     saved.add_host(Host("192.0.2.12", "admin", "fake-login-2", hostname="SW2", enable_password="fake-enable",
-                        privilege_level=15, accept_unknown_host_key=True))
+                        privilege_level=15))
     menu = Menu()
     menu.project = saved
     menu.show_hosts()
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
-    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Accept", "unknown",
-                                "key"]
-    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set", "no"]
-    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set", "yes"]
+    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password"]
+    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set"]
+    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set"]
     for password in ["fake-login", "fake-enable"]:  # fake-login is also part of fake-login-2
         assert password not in captured.out + captured.err
 
@@ -347,12 +355,11 @@ def test_project_menu_shows_hosts(
     assert out.count("Project: office") == 2
 
 
-@pytest.mark.parametrize("answer, accept", [("", False), ("n", False), ("N", False), ("y", True), (" Y ", True)])
 def test_add_host_saves_it(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project, answer: str, accept: bool
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
 ) -> None:
-    """The new host is added and saved, Enter means no, and the password is never printed."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", answer])
+    """The new host is added and saved, and the password is never printed."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", ""])
     menu = Menu()
     menu.project = saved
@@ -361,16 +368,15 @@ def test_add_host_saves_it(
     assert "Added host 192.0.2.20" in captured.out
     assert "fake-new-login" not in captured.out + captured.err
     reloaded = Project.load(saved.path, PROJECT_PASSWORD)
-    assert reloaded.hosts[-1] == Host("192.0.2.20", "admin", "fake-new-login", accept_unknown_host_key=accept)
+    assert reloaded.hosts[-1] == Host("192.0.2.20", "admin", "fake-new-login")
 
 
 @pytest.mark.parametrize(
     "answers, password, message",
     [
-        (["192.0.2.999", "admin", ""], "fake-new-login", "Invalid IPv4 address"),
-        (["192.0.2.11", "admin", ""], "fake-new-login", "already exists"),  # the IP of the saved host
-        (["192.0.2.20", "admin", ""], "", "SSH password cannot be empty"),
-        (["192.0.2.20", "admin", "yes"], "fake-new-login", "is not y or n"),
+        (["192.0.2.999", "admin"], "fake-new-login", "Invalid IPv4 address"),
+        (["192.0.2.11", "admin"], "fake-new-login", "already exists"),  # the IP of the saved host
+        (["192.0.2.20", "admin"], "", "SSH password cannot be empty"),
     ],
 )
 def test_add_host_with_a_bad_answer_adds_nothing(
@@ -391,7 +397,7 @@ def test_add_host_with_an_enable_password_saves_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
 ) -> None:
     """A typed enable password is stored with the host and never printed."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", "fake-new-enable"])
     menu = Menu()
     menu.project = saved
@@ -406,7 +412,7 @@ def test_add_host_without_an_enable_password_stores_none(
     monkeypatch: pytest.MonkeyPatch, saved: Project
 ) -> None:
     """Enter at the enable password means the host has none: None, not an empty string."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", ""])
     menu = Menu()
     menu.project = saved
@@ -418,7 +424,7 @@ def test_add_host_with_a_line_break_in_the_enable_password_adds_nothing(
     monkeypatch: pytest.MonkeyPatch, saved: Project
 ) -> None:
     """A control character in the enable password is refused, and the message doesn't show the password."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", "fake-enable\nreload"])
     menu = Menu()
     menu.project = saved

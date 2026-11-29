@@ -83,10 +83,10 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 477 passed.
+  Expected: 472 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S4, a small `__enter__` (ConnectHandler, password only, `ssh_strict=True` so every device is refused for now) and `__exit__` (disconnect).
-- Next session: review `connection.py` together until it all makes sense to me. Then plan the next small piece.
+- Last finished step: moved the "trust unknown host keys" bool from Host to ProjectConfig (asked once when creating).
+- Reviewed `connection.py` together (2026-11-29). Next: S5a, the host key policy class and its tests (plan agreed in outline).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -109,7 +109,9 @@ Update this section in the commit of every step.
 - [x] S3. Structure of `Connection` (`netaudit/connection.py`): a context manager, host, port, timeout, confirm function
 - [x] S4. Connect and close (`__enter__`, `__exit__`), the small version. Not yet, each its own step: load the stored
   public key, ask or accept unknown devices, our own error classes, close a session that fails halfway through connecting
-- [ ] S5. Host key policy: unknown key = accept or ask through the confirm function, changed key = always refused
+- [x] Moved the trust-unknown-keys bool to `ProjectConfig.accept_unknown_host_keys` (before S5, which uses it)
+- [ ] S5. Host key policy: unknown key = accept (project setting) or ask through the confirm function, changed key = always refused.
+  S5a: a Paramiko `MissingHostKeyPolicy` subclass + tests. S5b: use it and the stored key in `_build_ssh_client`.
 - [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
@@ -214,9 +216,11 @@ Order: A, C, D (structure), then B (encryption), then E.
   could send a second command. Error messages never show a password.
 - `available_commands` is a list, None = not checked (test with `is None`). It is information only: the commands
   netaudit sends come from a fixed list in the code, never from a project file.
-- SSH uses host keys, not certificates. `Host.accept_unknown_host_key` (default False, decided by me): when SSH
-  (Milestone 2) meets a key it has never stored for that host, True answers yes by itself, False asks the user.
-  A key that changed since it was stored is always refused, whatever the setting (could be a MITM).
+- SSH uses host keys, not certificates. `ProjectConfig.accept_unknown_host_keys` (default False, asked when creating
+  the project, decided by me; it was on Host before): when SSH meets a device whose key isn't stored yet, True trusts
+  it by itself, False asks the user at that first connection (add host stays offline). A key that changed since it
+  was stored is always refused, whatever the setting (could be a MITM). Old hosts.enc files with the per-host field
+  load as damaged (accepted by me). No settings menu yet, so it can't be changed after creating.
 - SCAN_TYPES is a plain dict on purpose (easy to read). Each new scan class gets a line, key = class name.
 - A scan stores host IPs, never Host objects (they contain passwords).
 - `Project.create(path, config, password)` and `Project.load(path, password)` are classmethods that return a complete Project.
