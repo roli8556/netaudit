@@ -83,10 +83,10 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 472 passed.
+  Expected: 481 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: moved the "trust unknown host keys" bool from Host to ProjectConfig (asked once when creating).
-- Reviewed `connection.py` together (2026-11-29). Next: S5a, the host key policy class and its tests (plan agreed in outline).
+- Last finished step: S5a, `HostKeyPolicy` in connection.py (decides about unknown keys, records an accepted one). Not used by a real connection yet.
+- Next: S5b, override Netmiko's `_build_ssh_client` to load the stored key and use HostKeyPolicy.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -111,7 +111,7 @@ Update this section in the commit of every step.
   public key, ask or accept unknown devices, our own error classes, close a session that fails halfway through connecting
 - [x] Moved the trust-unknown-keys bool to `ProjectConfig.accept_unknown_host_keys` (before S5, which uses it)
 - [ ] S5. Host key policy: unknown key = accept (project setting) or ask through the confirm function, changed key = always refused.
-  S5a: a Paramiko `MissingHostKeyPolicy` subclass + tests. S5b: use it and the stored key in `_build_ssh_client`.
+  [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [ ] S5b: use it and the stored key in `_build_ssh_client`.
 - [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
@@ -221,6 +221,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   it by itself, False asks the user at that first connection (add host stays offline). A key that changed since it
   was stored is always refused, whatever the setting (could be a MITM). Old hosts.enc files with the per-host field
   load as damaged (accepted by me). No settings menu yet, so it can't be changed after creating.
+- The first-connection question is a function passed to Connection (`confirm_host_key`), not "refuse, ask,
+  connect again" (considered and declined by me). `HostKeyPolicy` calls it; only `is True` trusts. None = nobody to ask.
 - SCAN_TYPES is a plain dict on purpose (easy to read). Each new scan class gets a line, key = class name.
 - A scan stores host IPs, never Host objects (they contain passwords).
 - `Project.create(path, config, password)` and `Project.load(path, password)` are classmethods that return a complete Project.

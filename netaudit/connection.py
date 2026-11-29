@@ -6,9 +6,10 @@ it may need (trust a device seen for the first time?)."""
 from collections.abc import Callable
 from types import TracebackType
 
+import paramiko
 from netmiko import BaseConnection, ConnectHandler
 
-from netaudit.host import Host
+from netaudit.host import Host, is_valid_host_public_key
 
 # Asks the user whether to trust a device seen for the first time.
 # Gets the device's IP and its public key's fingerprint, returns True to trust it.
@@ -79,3 +80,35 @@ class Connection:
     def run(self, command: str) -> str:
         """Send one read-only command and return its output as text."""
         raise NotImplementedError("Running commands is not written yet")
+
+
+class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    """Decides about a device whose public key isn't stored yet (the first connection).
+
+    Paramiko compares a stored key itself and refuses one that changed, so this is only asked
+    about unknown keys. Returning accepts the key, raising refuses it and stops the connection."""
+
+    def __init__(self, connection: Connection) -> None:
+        """Keep the Connection: its settings decide, and an accepted key is recorded on it."""
+        self.connection = connection
+
+    def missing_host_key(self, client: paramiko.SSHClient, hostname: str, key: paramiko.PKey) -> None:
+        """Accept the key if the project trusts unknown keys or the user says yes, else raise SSHException.
+
+        Called by Paramiko. hostname is not used: with a port other than 22 it is "[ip]:port", and the
+        host's own IP is what the user knows. An accepted key is put in connection.new_host_public_key."""
+        ip = self.connection.host.ip
+        key_text = f"{key.get_name()} {key.get_base64()}"  # "type base64", as Host stores it
+        if not is_valid_host_public_key(key_text):  # same rule as Host, so e.g. ssh-dss is refused here too
+            raise paramiko.SSHException(f"Host key of {ip} has a type netaudit doesn't accept: {key.get_name()}")
+        if self.connection.accept_unknown_host_keys:
+            trusted = True
+        elif self.connection.confirm_host_key is not None:
+            # Asks the user whether to trust a device seen for the first time.
+            # The function that is passed is a simple menu function that prints the fingerprint and asks yes/no. It returns True to trust it.
+            trusted = self.connection.confirm_host_key(ip, key.fingerprint)  # "SHA256:...", as ssh shows it
+        else:
+            trusted = False  # nobody to ask
+        if trusted is not True:  # only True trusts: a buggy confirm function returning "no" is truthy
+            raise paramiko.SSHException(f"Unknown host key of {ip} was not trusted")
+        self.connection.new_host_public_key = key_text

@@ -1,11 +1,15 @@
 """Tests for netaudit/connection.py. No lab needed: ConnectHandler is replaced by FakeSession."""
 
+import base64
 from typing import Any
 
+import paramiko
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from netaudit import connection as connection_module
-from netaudit.connection import Connection
+from netaudit.connection import Connection, HostKeyPolicy
 from netaudit.host import Host
 
 
@@ -85,3 +89,101 @@ def test_an_error_in_the_with_block_still_closes_the_session_and_is_not_hidden(f
             session = connection._session
             raise ValueError("inside the block")
     assert isinstance(session, FakeSession) and session.disconnected
+
+
+def new_device_key() -> paramiko.PKey:
+    """Return a new Ed25519 public key as Paramiko gives it to a policy, like one a device sends."""
+    public_key = Ed25519PrivateKey.generate().public_key()
+    text = public_key.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+    key_type, key_data = text.split(" ")  # "ssh-ed25519 AAAA..."
+    return paramiko.PKey.from_type_string(key_type, base64.b64decode(key_data))
+
+
+class FakeDsaKey:
+    """Stands in for an ssh-dss key, which Paramiko 5 can't even load any more."""
+
+    fingerprint = "SHA256:fake"
+
+    def get_name(self) -> str:
+        """The key type."""
+        return "ssh-dss"
+
+    def get_base64(self) -> str:
+        """The key data (any valid base64 will do)."""
+        return "AAAA"
+
+
+class RecordingConfirm:
+    """A confirm function that gives a fixed answer and remembers what it was asked."""
+
+    def __init__(self, answer: object) -> None:
+        """Answer every question with answer."""
+        self.answer = answer
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, ip: str, fingerprint: str) -> object:
+        """Remember the question, return the fixed answer. __call__ makes the object callable like a function."""
+        self.calls.append((ip, fingerprint))
+        return self.answer
+
+
+def policy_for(accept: bool, confirm: Any) -> HostKeyPolicy:
+    """Return a HostKeyPolicy for a Connection to 192.0.2.11 with these settings."""
+    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, accept, confirm)
+    return HostKeyPolicy(connection)
+
+
+def test_project_setting_accepts_without_asking() -> None:
+    """With accept_unknown_host_keys, the key is recorded and nobody is asked."""
+    confirm = RecordingConfirm(False)
+    policy = policy_for(True, confirm)
+    key = new_device_key()
+    policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", key)
+    assert policy.connection.new_host_public_key == f"ssh-ed25519 {key.get_base64()}"
+    assert confirm.calls == []
+
+
+def test_user_saying_yes_accepts_and_records_the_key() -> None:
+    """The user is asked with the host's IP and the SHA256 fingerprint, and yes records the key."""
+    confirm = RecordingConfirm(True)
+    policy = policy_for(False, confirm)
+    key = new_device_key()
+    policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", key)
+    assert confirm.calls == [("192.0.2.11", key.fingerprint)]
+    assert key.fingerprint.startswith("SHA256:")
+    assert policy.connection.new_host_public_key == f"ssh-ed25519 {key.get_base64()}"
+
+
+@pytest.mark.parametrize("answer", [False, "no", 1, None])
+def test_anything_but_true_from_the_user_refuses(answer: object) -> None:
+    """Only True trusts the key: no, or a wrong value from a buggy confirm function, refuses and records nothing."""
+    policy = policy_for(False, RecordingConfirm(answer))
+    with pytest.raises(paramiko.SSHException, match="was not trusted"):
+        policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", new_device_key())
+    assert policy.connection.new_host_public_key is None
+
+
+def test_nobody_to_ask_refuses() -> None:
+    """Without the project setting and without a confirm function, an unknown key is refused."""
+    policy = policy_for(False, None)
+    with pytest.raises(paramiko.SSHException, match="was not trusted"):
+        policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", new_device_key())
+    assert policy.connection.new_host_public_key is None
+
+
+def test_the_user_is_asked_with_the_hosts_ip_not_paramikos_hostname() -> None:
+    """With port 2222 Paramiko passes "[192.0.2.11]:2222", but the question shows the plain IP."""
+    confirm = RecordingConfirm(True)
+    policy = policy_for(False, confirm)
+    policy.missing_host_key(paramiko.SSHClient(), "[192.0.2.11]:2222", new_device_key())
+    assert confirm.calls[0][0] == "192.0.2.11"
+
+
+def test_a_key_type_netaudit_doesnt_accept_is_refused_even_when_trusting_all() -> None:
+    """ssh-dss is broken: refused before the project setting or the user is even considered."""
+    confirm = RecordingConfirm(True)
+    policy = policy_for(True, confirm)
+    with pytest.raises(paramiko.SSHException, match="ssh-dss"):
+        policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", FakeDsaKey())  # type: ignore[arg-type]
+    assert confirm.calls == []
+    assert policy.connection.new_host_public_key is None
