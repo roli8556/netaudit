@@ -108,8 +108,8 @@ Update this section in the commit of every step.
   fix, where, origin_command), data only.
   F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
   IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
-  F3, `netaudit/parsers.py`: ShowVersion (hostname, version, image, uptime, config_register,
-  last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ShowVersion(output)`.
+  F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime, config_register,
+  last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
 - Next:
   F4 the first rule, F5 scan.findings filled in run_static_scan.
@@ -152,10 +152,10 @@ Update this section in the commit of every step.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
-  [x] F3: ShowVersion(output) -> facts (hostname, version, image, uptime, config register,
+  [x] F3: ParseShowVersion(output) -> facts (hostname, version, image, uptime, config register,
       last reload reason, compile date). Rule idea (decided by me): config register 0x2142 = password recovery
       mode, dangerous on a production device. The compile date shows how old the software is.
-  [ ] F4: the first rule on ShowVersion -> list[Finding].
+  [ ] F4: the first rule on ParseShowVersion -> list[Finding].
   [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
@@ -219,7 +219,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
-- `netaudit/parsers.py`: ShowVersion, the facts from show version, read in its `__init__` from the raw output.
+- `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
@@ -267,8 +267,10 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `hostname` and `privilege_level` are read from the device after login, not typed in. None = not read yet.
   `privilege_level` is the SSH user's level at login (0-15, checked when set). It is not a write protection.
 - Device output is parsed in `parsers.py`, not by Host (decided by me): one plain class of facts per command,
-  created from the raw output (`ShowVersion(output)`, parsing in `__init__`): facts always come from a device,
-  so rule tests build them from a short piece of text too. Rules are never methods of it: separate, one file each. Host only checks the values it gets.
+  created from the raw output (`ParseShowVersion(output)`, parsing in `__init__`): facts always come from a device,
+  so rule tests build them from a short piece of text too. Rules are never methods of it: separate, one file each.
+  Every parser class is named Parse + the command in CapWords (decided by me): ParseShowVersion,
+  later e.g. ParseShowInterfacesTrunk. Host only checks the values it gets.
 - `__post_init__` only runs when a Host is created, not when a field is assigned later. The parser must check
   values before assigning them, with the same functions (like `is_valid_hostname`) so each rule exists once.
 - `add_host` and `remove_host` save hosts.enc right away. If saving fails, the change is undone in memory.

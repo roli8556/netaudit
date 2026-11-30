@@ -9,7 +9,7 @@ from datetime import datetime
 from netaudit.host import is_valid_hostname
 
 
-class ShowVersion:
+class ParseShowVersion:
     """The facts netaudit reads from 'show version'. None = not found in the output."""
 
     def __init__(self, output: str) -> None:
