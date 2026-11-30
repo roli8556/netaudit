@@ -38,3 +38,13 @@ def test_finding_fields_must_be_named() -> None:
 def test_severity_levels() -> None:
     """The four levels, from least to most serious."""
     assert [severity.value for severity in Severity] == ["INFO", "LOW", "MEDIUM", "HIGH"]
+
+
+def test_finding_origin_command_defaults_to_empty() -> None:
+    """origin_command is "" unless the rule says which command's data it checked."""
+    finding = Finding(rule="r", host_ip="192.0.2.11", severity=Severity.LOW, problem="p", fix="f")
+    assert finding.origin_command == ""
+    named = Finding(
+        rule="r", host_ip="192.0.2.11", severity=Severity.LOW, problem="p", fix="f", origin_command="show version"
+    )
+    assert named.origin_command == "show version"

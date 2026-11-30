@@ -23,3 +23,4 @@ class Finding:
     problem: str  # what is wrong, e.g. "The configuration register is 0x2142, not 0x2102"
     fix: str  # how to fix it, e.g. the IOS commands
     where: str = ""  # an interface or line, "" for the whole device
+    origin_command: str = ""  # the command that produced the data the rule checked, e.g. "show version"

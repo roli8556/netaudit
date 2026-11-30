@@ -1,4 +1,5 @@
 """Scan data structures and serialization."""
+# Flow is: Scan with a show command -> Store raw data -> Parse raw data -> Check parsed data against rules -> Store findings
 
 import json
 from dataclasses import asdict, dataclass, field

@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 568 passed.
+  Expected: 569 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -105,8 +105,10 @@ Update this section in the commit of every step.
   on the hosts that were OK at the last check and prints the summary.
   TEMPORARY: `Menu.print_scan` prints every output and error after a static scan, for testing in the lab. Remove later.
   F1, `netaudit/findings.py`: Severity (INFO, LOW, MEDIUM, HIGH) and Finding (rule, host_ip, severity, problem,
-  fix, where), data only.
-- Next: F2, a sanitized `show version` sample from the lab in tests/samples/, then F3 parse_show_version,
+  fix, where, origin_command), data only.
+  F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
+  IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
+- Next: F3 parse_show_version,
   F4 the first rule, F5 scan.findings filled in run_static_scan.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
@@ -146,7 +148,7 @@ Update this section in the commit of every step.
   [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
-  [ ] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
+  [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
   [ ] F3: parse_show_version -> ShowVersion facts (hostname, IOS version, uptime, config register...).
   [ ] F4: the first rule on ShowVersion -> list[Finding].
   [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
