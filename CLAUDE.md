@@ -110,8 +110,8 @@ Update this section in the commit of every step.
   F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime, config_register,
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
-  F4, `netaudit/rules.py`: check_config_register (0x2142 -> HIGH finding). Also a HIGH finding when it WILL be
-  0x2142 at the next reload (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
+  F4, `netaudit/rules.py`: check_config_register: one HIGH finding when the register is 0x2142 now OR will be
+  at the next reload (one if, one finding, decided by me) (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
 - Next: F5b, run_static_scan calls check(), the summary counts findings, the menu prints them after a scan.

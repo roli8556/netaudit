@@ -63,12 +63,12 @@ def test_run_rules_on_the_lab_switch_finds_nothing() -> None:
 
 
 def test_config_register_0x2142_at_the_next_reload_is_a_high_finding() -> None:
-    """A pending change to 0x2142 is found before the reload, with its own problem text."""
+    """A pending change to 0x2142 is found before the reload: the same one finding as 0x2142 now."""
     facts = ParseShowVersion("Configuration register is 0x0 (will be 0x2142 at next reload)")
     findings = check_config_register("192.0.2.11", facts)
     assert len(findings) == 1
     assert findings[0].severity is Severity.HIGH
-    assert "next reload" in findings[0].problem
+    assert findings[0].rule == "config-register"
     assert "config-register 0x2102" in findings[0].fix
 
 
@@ -77,7 +77,6 @@ def test_config_register_0x2142_now_with_a_fix_pending_is_still_found() -> None:
     facts = ParseShowVersion("Configuration register is 0x2142 (will be 0x2102 at next reload)")
     findings = check_config_register("192.0.2.11", facts)
     assert len(findings) == 1
-    assert "next reload" not in findings[0].problem
 
 
 def test_config_register_change_to_a_normal_value_is_no_finding() -> None:
