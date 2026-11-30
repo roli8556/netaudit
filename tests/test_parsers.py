@@ -16,6 +16,7 @@ def test_show_version_from_an_iol_switch() -> None:
     assert facts.image == "X86_64BI_LINUX_L2-ADVENTERPRISEK9-M"
     assert facts.uptime == "56 minutes"
     assert facts.config_register == "0x0"
+    assert facts.next_config_register is None  # no change pending
     assert facts.last_reload_reason == "Unknown reason"
     assert facts.compiled == datetime(2025, 12, 19, 3, 28)
 
@@ -47,6 +48,7 @@ def test_show_version_with_nothing_found_is_all_none() -> None:
         assert facts.image is None
         assert facts.uptime is None
         assert facts.config_register is None
+        assert facts.next_config_register is None
         assert facts.last_reload_reason is None
         assert facts.compiled is None
 
@@ -69,3 +71,10 @@ def test_show_version_with_a_compile_date_in_another_form_is_none() -> None:
     """A date strptime can't read is unknown (None), not an error."""
     assert ParseShowVersion("Compiled Fri 2025-12-19 03:28 by someone\n").compiled is None
     assert ParseShowVersion("Compiled Fri 45-Dec-25 03:28 by someone\n").compiled is None
+
+
+def test_show_version_reads_a_register_change_pending_until_the_next_reload() -> None:
+    """After 'config-register 0x2142' the line shows the current value and the one used at the next boot."""
+    facts = ParseShowVersion("Configuration register is 0x0 (will be 0x2142 at next reload)\n")
+    assert facts.config_register == "0x0"
+    assert facts.next_config_register == "0x2142"

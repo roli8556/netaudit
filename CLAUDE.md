@@ -81,7 +81,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 590 passed.
+  Expected: 594 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -110,7 +110,8 @@ Update this section in the commit of every step.
   F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime, config_register,
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
-  F4, `netaudit/rules.py`: check_config_register (0x2142 -> HIGH finding).
+  F4, `netaudit/rules.py`: check_config_register (0x2142 -> HIGH finding). Also a HIGH finding when it WILL be
+  0x2142 at the next reload (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
 - Next: F5b, run_static_scan calls check(), the summary counts findings, the menu prints them after a scan.

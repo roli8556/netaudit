@@ -34,6 +34,12 @@ class ParseShowVersion:
         # e.g. "0x2102" (normal), or "0x0" on IOL. A rule must look for 0x2142: the device ignores its startup
         # config at boot (password recovery). Dangerous on a production device: anyone with console access is in.
         self.config_register: str | None = config_register.group(1) if config_register else None
+        # "Configuration register is 0x0 (will be 0x2142 at next reload)": someone changed it, and the new value
+        # is used at the next boot. None when the line has no "will be" part (no change pending).
+        next_register = re.search(
+            r"^Configuration register is \S+ \(will be (\S+) at next reload\)", output, re.MULTILINE
+        )
+        self.next_config_register: str | None = next_register.group(1) if next_register else None
 
         # "Last reload reason: Unknown reason". Others are e.g. "Reload Command" and "power-on"
         reload_reason = re.search(r"^Last reload reason: (.+)$", output, re.MULTILINE)
