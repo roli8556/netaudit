@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PROJECT_PASSWORD
+from netaudit.findings import Finding, Severity
 from netaudit.menu import Menu, is_safe_folder_name, make_printable
 from netaudit.host import Host
 from netaudit.log import LogCategory, LogEntry, LogLevel
@@ -1158,22 +1159,27 @@ def test_project_menu_opens_the_scan_menu(
     assert out.count("Project: office") == 2
 
 
-def test_print_scan_shows_every_output_and_error(capsys: pytest.CaptureFixture[str]) -> None:
-    """TEMPORARY print_scan: each host and command gets a header, then its output line by line."""
-    scan = StaticScan(
-        outputs={"192.0.2.11": {"show version": "Cisco IOS Software\nUptime is 1 hour"}},
-        errors={"192.0.2.12": "Could not connect to 192.0.2.12: TCP connection to device failed."},
-    )
-    Menu().print_scan(scan)
-    lines = capsys.readouterr().out.splitlines()
-    assert "=== 192.0.2.11: show version ===" in lines
-    assert "Cisco IOS Software" in lines and "Uptime is 1 hour" in lines
-    assert "=== 192.0.2.12: could not connect ===" in lines
-
-
-def test_print_scan_makes_device_output_printable(capsys: pytest.CaptureFixture[str]) -> None:
-    """An escape character in device output is shown as text, not sent to the terminal."""
-    Menu().print_scan(StaticScan(outputs={"192.0.2.11": {"show version": "\x1b[2Jcleared"}}))
+def test_print_findings_shows_every_field(capsys: pytest.CaptureFixture[str]) -> None:
+    """TEMPORARY print_findings: every field of every finding, the fix line by line."""
+    scan = StaticScan()
+    scan.findings = [
+        Finding(
+            rule="config-register",
+            host_ip="192.0.2.11",
+            severity=Severity.HIGH,
+            problem="The configuration register is 0x2142",
+            fix="configure terminal\n config-register 0x2102",
+            origin_command="show version",
+        )
+    ]
+    Menu().print_findings(scan)
     out = capsys.readouterr().out
-    assert "\\x1b[2Jcleared" in out
-    assert "\x1b" not in out
+    for text in ["HIGH", "config-register", "192.0.2.11", "(the whole device)", "show version",
+                 "The configuration register is 0x2142", "    configure terminal", "     config-register 0x2102"]:
+        assert text in out
+
+
+def test_print_findings_without_findings(capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty list says so."""
+    Menu().print_findings(StaticScan())
+    assert "No findings." in capsys.readouterr().out

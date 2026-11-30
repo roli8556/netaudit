@@ -101,7 +101,8 @@ Update this section in the commit of every step.
   CommandFailed -> already in outputs, both a WARNING (SCAN), then add_scan. Returns the scan.
   S8c2, menu option 5 "Scan" opens `scan_menu` (types of scan; only 1. Static scan so far). Static scan runs
   on the hosts that were OK at the last check and prints the summary.
-  TEMPORARY: `Menu.print_scan` prints every output and error after a static scan, for testing in the lab. Remove later.
+  TEMPORARY: after a static scan the menu calls `scan.check()` and `Menu.print_findings` prints every field of every
+  finding, for testing in the lab. Remove later (check() moves into run_static_scan in F5b).
   F1, `netaudit/findings.py`: Severity (INFO, LOW, MEDIUM, HIGH) and Finding (rule, host_ip, severity, problem,
   fix, where, origin_command), data only.
   F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.

@@ -182,22 +182,28 @@ class Menu:
             return
         scan = self.project.run_static_scan()
         print(scan.summary())
-        self.print_scan(scan)  # TEMPORARY: to see the collected output while testing in the lab
+        scan.check()  # TEMPORARY: until run_static_scan calls check() itself (F5b)
+        self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab
 
-    def print_scan(self, scan: StaticScan) -> None:
-        """TEMPORARY, for testing in the lab: print every output and error in the scan. Remove later.
+    def print_findings(self, scan: StaticScan) -> None:
+        """TEMPORARY, for testing in the lab: print every field of every finding in the scan. Remove later.
 
-        Device output is printed line by line, each line made printable, so it can't send control codes."""
-        for ip, host_outputs in scan.outputs.items():
-            for command, output in host_outputs.items():
-                print()
-                print(f"=== {ip}: {command} ===")
-                for line in output.splitlines():
-                    print(make_printable(line))
-        for ip, reason in scan.errors.items():
+        Each line is made printable: a finding can hold device text (where, later)."""
+        if not scan.findings:
+            print("No findings.")
+            return
+        for finding in scan.findings:
             print()
-            print(f"=== {ip}: could not connect ===")
-            print(make_printable(reason))
+            print(f"=== {finding.severity.value}: {finding.rule} on {finding.host_ip} ===")
+            print(f"rule:           {make_printable(finding.rule)}")
+            print(f"host_ip:        {finding.host_ip}")
+            print(f"severity:       {finding.severity.value}")
+            print(f"where:          {make_printable(finding.where) or '(the whole device)'}")
+            print(f"origin_command: {make_printable(finding.origin_command)}")
+            print(f"problem:        {make_printable(finding.problem)}")
+            print("fix:")
+            for line in finding.fix.splitlines():  # the fix is several lines of commands
+                print(f"    {make_printable(line)}")
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
