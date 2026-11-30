@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 562 passed.
+  Expected: 564 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -103,6 +103,7 @@ Update this section in the commit of every step.
   CommandFailed -> already in outputs, both a WARNING (SCAN), then add_scan. Returns the scan.
   S8c2, menu option 5 "Scan" opens `scan_menu` (types of scan; only 1. Static scan so far). Static scan runs
   on the hosts that were OK at the last check and prints the summary.
+  TEMPORARY: `Menu.print_scan` prints every output and error after a static scan, for testing in the lab. Remove later.
 - Next: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.

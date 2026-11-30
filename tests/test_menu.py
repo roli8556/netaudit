@@ -1156,3 +1156,24 @@ def test_project_menu_opens_the_scan_menu(
     out = capsys.readouterr().out
     assert "1. Static scan" in out
     assert out.count("Project: office") == 2
+
+
+def test_print_scan_shows_every_output_and_error(capsys: pytest.CaptureFixture[str]) -> None:
+    """TEMPORARY print_scan: each host and command gets a header, then its output line by line."""
+    scan = StaticScan(
+        outputs={"192.0.2.11": {"show version": "Cisco IOS Software\nUptime is 1 hour"}},
+        errors={"192.0.2.12": "Could not connect to 192.0.2.12: TCP connection to device failed."},
+    )
+    Menu().print_scan(scan)
+    lines = capsys.readouterr().out.splitlines()
+    assert "=== 192.0.2.11: show version ===" in lines
+    assert "Cisco IOS Software" in lines and "Uptime is 1 hour" in lines
+    assert "=== 192.0.2.12: could not connect ===" in lines
+
+
+def test_print_scan_makes_device_output_printable(capsys: pytest.CaptureFixture[str]) -> None:
+    """An escape character in device output is shown as text, not sent to the terminal."""
+    Menu().print_scan(StaticScan(outputs={"192.0.2.11": {"show version": "\x1b[2Jcleared"}}))
+    out = capsys.readouterr().out
+    assert "\\x1b[2Jcleared" in out
+    assert "\x1b" not in out

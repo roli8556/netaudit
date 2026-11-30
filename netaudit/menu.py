@@ -9,6 +9,7 @@ from pathlib import Path
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
+from netaudit.scans.scans import StaticScan
 
 # A new project's password must be at least this long. There is no recovery, so it can't be changed later either.
 MIN_PASSWORD_LENGTH = 12
@@ -181,6 +182,22 @@ class Menu:
             return
         scan = self.project.run_static_scan()
         print(scan.summary())
+        self.print_scan(scan)  # TEMPORARY: to see the collected output while testing in the lab
+
+    def print_scan(self, scan: StaticScan) -> None:
+        """TEMPORARY, for testing in the lab: print every output and error in the scan. Remove later.
+
+        Device output is printed line by line, each line made printable, so it can't send control codes."""
+        for ip, host_outputs in scan.outputs.items():
+            for command, output in host_outputs.items():
+                print()
+                print(f"=== {ip}: {command} ===")
+                for line in output.splitlines():
+                    print(make_printable(line))
+        for ip, reason in scan.errors.items():
+            print()
+            print(f"=== {ip}: could not connect ===")
+            print(make_printable(reason))
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
