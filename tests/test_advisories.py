@@ -1,11 +1,14 @@
 """Tests for netaudit/advisories.py, with real Cisco advisories saved in tests/samples/csaf/ (see its README)."""
 
+import json
+import shutil
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from netaudit.advisories import Advisory, read_advisory
+from netaudit.advisories import Advisory, build_index, read_advisory
 
 CSAF_SAMPLES = Path(__file__).parent / "samples" / "csaf"
 
@@ -72,3 +75,54 @@ def test_a_missing_file_raises_os_error(tmp_path: Path) -> None:
     """A file that can't be read at all isn't a damaged advisory: it is an OSError."""
     with pytest.raises(OSError):
         read_advisory(tmp_path / "missing.json")
+
+
+def advisory_folder(tmp_path: Path) -> Path:
+    """A shared advisories folder like the real one, with the two samples in csaf/2026/."""
+    year_folder = tmp_path / "csaf" / "2026"
+    year_folder.mkdir(parents=True)
+    for sample in CSAF_SAMPLES.glob("*.json"):
+        shutil.copy(sample, year_folder / sample.name)
+    return tmp_path
+
+
+def test_build_index_saves_every_advisory(tmp_path: Path) -> None:
+    """index.json holds both samples, as saved Advisory objects, and when it was built."""
+    folder = advisory_folder(tmp_path)
+    assert build_index(folder) == []
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    ids = []
+    for data in index["advisories"]:
+        ids.append(Advisory(**data).id)  # each one loads back as an Advisory
+    assert sorted(ids) == ["cisco-sa-ios-http-dos-sbv8XRpL", "cisco-sa-iosxe-tls-dos-TVgLDEZL"]
+    datetime.fromisoformat(index["built"])  # raises if "built" isn't a date and time
+
+
+def test_build_index_skips_a_damaged_file_and_keeps_the_rest(tmp_path: Path) -> None:
+    """One broken file is returned as skipped, and the good ones are still in the index."""
+    folder = advisory_folder(tmp_path)
+    broken = folder / "csaf" / "2025" / "broken.json"
+    broken.parent.mkdir()
+    broken.write_text("not json", encoding="utf-8")
+    assert build_index(folder) == [broken]
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert len(index["advisories"]) == 2
+
+
+def test_build_index_leaves_out_advisories_without_affected_versions(tmp_path: Path) -> None:
+    """An advisory that names no affected versions can't match a device, so it isn't in the index."""
+    folder = advisory_folder(tmp_path)
+    sample = folder / "csaf" / "2026" / "cisco-sa-iosxe-tls-dos-tvgldezl.json"
+    data = json.loads(sample.read_text(encoding="utf-8"))
+    data["vulnerabilities"][0]["product_status"]["known_affected"] = []
+    sample.write_text(json.dumps(data), encoding="utf-8")
+    build_index(folder)
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert len(index["advisories"]) == 1
+
+
+def test_build_index_with_no_advisories(tmp_path: Path) -> None:
+    """No csaf folder yet: an index with no advisories, not an error."""
+    assert build_index(tmp_path) == []
+    index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    assert index["advisories"] == []

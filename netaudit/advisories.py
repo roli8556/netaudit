@@ -4,7 +4,8 @@ Nothing about the network is ever sent anywhere: the files are the same public d
 They are kept in a shared folder, not in a project: the data is public and the same for every project."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 
 SHARED_FOLDER = Path.home() / ".netaudit"
@@ -119,3 +120,27 @@ def read_advisory(path: Path) -> Advisory:
     return Advisory(
         id=advisory_id, title=title, url=url, cves=cves, cvss=cvss, severity=severity, affected=affected
     )
+
+
+def build_index(folder: Path) -> list[Path]:
+    """Read every advisory file under folder/"csaf" and save them all in folder/"index.json".
+
+    A file that isn't an advisory netaudit can read is skipped. Returns the skipped files,
+    so the menu can say how many there were. Raises OSError if index.json can't be written."""
+    advisories = []
+    skipped = []
+    # rglob finds every .json file in csaf/ and in every folder inside it (2025/, 2026/, ...)
+    for path in sorted((folder / "csaf").rglob("*.json")):
+        try:
+            advisory = read_advisory(path)
+        except ValueError:  # damaged, or not an advisory: skip just this file
+            skipped.append(path)
+            continue
+        if len(advisory.affected) > 0:  # without affected versions there is nothing to match a device against
+            advisories.append(asdict(advisory))
+    index = {"built": datetime.now().isoformat(), "advisories": advisories}
+    # Write to a temporary file first, then replace: a crash never leaves half an index.json (as in save_hosts)
+    temp_path = folder / "index.json.tmp"
+    temp_path.write_text(json.dumps(index, indent=2), encoding="utf-8")
+    temp_path.replace(folder / "index.json")
+    return skipped

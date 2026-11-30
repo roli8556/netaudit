@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 615 passed.
+  Expected: 619 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -117,7 +117,8 @@ Update this section in the commit of every step.
   by me), the message says when the image was compiled. Limits are UPTIME_*_DAYS constants in rules.py. (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
-- Next: V3, build_index(folder): read_advisory on every file, combined into index.json.
+- Next: V4, update_advisories: download changes.csv and the advisories that changed (first internet access).
+  New code in the plain style (decided by me): normal loops and ifs, no comprehensions or .get() shortcuts.
   Also still open: F5b, run_static_scan calls check(), the summary counts findings.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
@@ -165,7 +166,7 @@ Update this section in the commit of every step.
   Limits: versions only for Software Checker products (IOS, IOS XE are), no fixed releases listed.
   Stored in a shared folder, not in a project (public data, same for every project, not encrypted):
   `Path.home() / ".netaudit" / "advisories"`: raw csaf/ files (to rebuild the index), changes.csv, index.json
-  (version -> advisories). Code in `netaudit/advisories.py`, not in Project.
+  (the list of advisories). Code in `netaudit/advisories.py`, not in Project.
   [x] V1: verified with real files, samples in tests/samples/csaf/ (IOS XE in full, classic IOS trimmed, README).
       Verified: document.tracking.id, document.title; product_tree vendor -> product_family -> product_version ->
       service_pack whose product has name ("16.9.1") and product_id; vulnerabilities[].cve, scores[].cvss_v3
@@ -176,7 +177,10 @@ Update this section in the commit of every step.
   [x] V2: `read_advisory(path) -> Advisory` (dataclass: id, title, url, cves, cvss = highest base score,
       severity, affected = family -> versions). The tree is walked inside read_advisory with a to-visit list (no helper function, decided by me). A file it
       can't read is a ValueError naming it, so V3 can skip just that file. Reads ONE file: V3 loops over all.
-  [ ] V3: build_index(folder) -> index.json.
+  [x] V3: `build_index(folder) -> list[Path]`: read_advisory on every csaf/**/*.json, skip (and return) files it
+      can't read, leave out advisories without affected versions, write index.json = {"built": time,
+      "advisories": [asdict(Advisory), ...]} via a .tmp file. The index is the list of advisories, not
+      version -> advisories (decided by me: simpler; the rule checks each advisory's affected lists).
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
