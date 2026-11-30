@@ -17,6 +17,9 @@ from netaudit.host import Host, is_valid_host_public_key
 # ConfirmHostKey is a just a short name for a type of function that takes two strings and returns a bool. Will be used to pass a function to the Connection constructor, so it can ask the user whether to trust a device seen for the first time.
 ConfirmHostKey = Callable[[str, str], bool]
 
+# The only commands run() sends: read-only, matched exactly. Never filled from a project file or device output.
+READ_COMMANDS = frozenset({"show version"})
+
 
 class Connection:
     """One SSH session to one host. Use it with 'with', so it is always closed:
@@ -85,8 +88,17 @@ class Connection:
             self._session = None
 
     def run(self, command: str) -> str:
-        """Send one read-only command and return its output as text."""
-        raise NotImplementedError("Running commands is not written yet")
+        """Send one read-only command and return its output as text.
+
+        The command must be exactly one of READ_COMMANDS, else ValueError and nothing is sent.
+        Called outside the 'with' block (no open session): RuntimeError."""
+        if command not in READ_COMMANDS:
+            # repr() shows hidden characters like a line break, so an injection attempt is visible in the message
+            raise ValueError(f"{command!r} is not an allowed read command")
+        if self._session is None:
+            raise RuntimeError("Connection is not open: use run() inside a 'with' block")
+        # Netmiko sends the command, waits for the prompt and returns everything in between
+        return self._session.send_command(command)
 
 
 class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
@@ -134,6 +146,10 @@ class NetauditSSH(CiscoIosSSH):
 
     Everything else (login, enable, paging, sending commands) is inherited from Netmiko unchanged."""
 
+    """ConnectHandler only looks for a class that we pass, it doenst actually create the connection.
+    NetauditSSH replaces one of these actual connection classes, specifically its a subclass of CiscoIosSSH.
+    This is the class that we actually use to connect to devices.
+    It was created to override the _build_ssh_client method of CiscoIosSSH, so that we can set our own HostKeyPolicy."""
     def __init__(self, host_key_policy: HostKeyPolicy, **netmiko_args: object) -> None:
         """Keep the policy, then let Netmiko connect with netmiko_args (the same arguments ConnectHandler takes).
 

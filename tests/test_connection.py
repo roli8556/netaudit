@@ -26,6 +26,12 @@ class FakeSession:
         self.host_key_policy = host_key_policy
         self.args = netmiko_args
         self.disconnected = False
+        self.sent: list[str] = []  # commands given to send_command, in order
+
+    def send_command(self, command: str) -> str:
+        """Remember the command and return made-up output."""
+        self.sent.append(command)
+        return f"output of {command}"
 
     def disconnect(self) -> None:
         """Remember that the session was closed."""
@@ -115,6 +121,35 @@ def test_an_error_in_the_with_block_still_closes_the_session_and_is_not_hidden(f
             session = connection._session
             raise ValueError("inside the block")
     assert isinstance(session, FakeSession) and session.disconnected
+
+
+def test_run_sends_an_allowed_command_and_returns_its_output(fake_connect: None) -> None:
+    """A command from READ_COMMANDS is sent once, and the device's output comes back."""
+    with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None) as connection:
+        session = connection._session
+        assert isinstance(session, FakeSession)
+        assert connection.run("show version") == "output of show version"
+        assert session.sent == ["show version"]
+
+
+@pytest.mark.parametrize("command", ["reload", "show version\nreload", "show version ", "SHOW VERSION", ""])
+def test_run_refuses_anything_not_exactly_in_read_commands_and_sends_nothing(
+    fake_connect: None, command: str
+) -> None:
+    """Only exact matches pass: a second line, extra space or other case is refused before reaching the device."""
+    with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None) as connection:
+        session = connection._session
+        assert isinstance(session, FakeSession)
+        with pytest.raises(ValueError, match="not an allowed read command"):
+            connection.run(command)
+        assert session.sent == []
+
+
+def test_run_outside_the_with_block_raises_runtime_error() -> None:
+    """Without an open session there is nothing to send to."""
+    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None)
+    with pytest.raises(RuntimeError, match="not open"):
+        connection.run("show version")
 
 
 def new_device_key() -> paramiko.PKey:

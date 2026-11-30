@@ -83,11 +83,11 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 486 passed.
+  Expected: 493 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S5b2, `NetauditSSH` (subclass of Netmiko's CiscoIosSSH) puts HostKeyPolicy on the Paramiko client, and `__enter__` creates it.
-  Real connections now check device keys. Not tried against the lab yet.
-- Next: S6, `connection.run(command)` with `READ_COMMANDS`.
+- Last finished step: S6, `connection.run(command)`: only exact matches in `READ_COMMANDS` (just "show version" so far),
+  else ValueError before anything is sent. Outside `with`: RuntimeError. Not tried against the lab yet.
+- Next: S7, menu: show version of a host, log a summary, save a new host key.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -115,7 +115,7 @@ Update this section in the commit of every step.
 - [x] S5. Host key policy: unknown key = accept (project setting) or ask through the confirm function, changed key = always refused.
   [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [x] S5b1: the policy checks stored keys too.
   [x] S5b2: `NetauditSSH` uses the policy in `_build_ssh_client`, `__enter__` creates it, `system_host_keys`/`alt_host_keys` False.
-- [ ] S6. `connection.run(command)`: only commands from `READ_COMMANDS`
+- [x] S6. `connection.run(command)`: only commands from `READ_COMMANDS` (a frozenset, exact match)
 - [ ] S7. Menu: show version of a host, log a summary, save a new host key
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
 
@@ -160,7 +160,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/scans/scans.py`: Scan, the base class of all scans, and SCAN_TYPES.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
-- `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects and closes, `run` not yet.
+- `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects, closes, and `run` sends commands from `READ_COMMANDS`.
   HostKeyPolicy (every trust decision about a device key) and NetauditSSH (Netmiko's CiscoIosSSH using that policy).
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
