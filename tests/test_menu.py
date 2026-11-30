@@ -9,6 +9,7 @@ from netaudit.menu import Menu, is_safe_folder_name, make_printable
 from netaudit.host import Host
 from netaudit.log import LogCategory, LogEntry, LogLevel
 from netaudit.project import Project, ProjectConfig
+from netaudit.scans.scans import StaticScan
 
 
 def fake_input(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
@@ -277,9 +278,9 @@ def test_project_menu_refuses_other_choices(
     """Only the listed choices work in the project menu."""
     menu = Menu()
     menu.project = Project.create(tmp_path / "office", ProjectConfig("office"), PROJECT_PASSWORD)
-    fake_input(monkeypatch, ["5", "q"])
+    fake_input(monkeypatch, ["6", "q"])
     menu.project_menu()
-    assert "Please type 1, 2, 3, 4 or q." in capsys.readouterr().err
+    assert "Please type 1, 2, 3, 4, 5 or q." in capsys.readouterr().err
     assert menu.project is None
 
 
@@ -1111,3 +1112,31 @@ def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str
     out = capsys.readouterr().out
     assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
     assert "\nfake row" not in out  # no real line break before it
+
+
+def test_static_scan_menu_scans_only_the_hosts_that_connected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Only hosts that were OK at the last check are scanned, and the summary is printed."""
+    scanned: list[list[str]] = []
+
+    def fake_scan(project: Project, hosts: list[Host]) -> StaticScan:
+        """Record which hosts were given, and return a scan with a known summary."""
+        scanned.append([host.ip for host in hosts])
+        return StaticScan(outputs={host.ip: {} for host in hosts})
+
+    monkeypatch.setattr(Project, "run_static_scan", fake_scan)
+    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    two_hosts.static_scan_menu()
+    assert scanned == [["192.0.2.11"]]
+    assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
+
+
+def test_static_scan_menu_without_connected_hosts_scans_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """With nothing OK (or nothing checked), there is no scan."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project, hosts: pytest.fail("must not scan"))
+    two_hosts.connectivity = {"192.0.2.11": "timed out"}
+    two_hosts.static_scan_menu()
+    assert "No connected hosts to scan." in capsys.readouterr().out

@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 556 passed.
+  Expected: 558 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -101,7 +101,8 @@ Update this section in the commit of every step.
   S8b3, show hosts has a last column Connected: OK, the reason (made printable), or not checked.
   S8c1, `Project.run_static_scan(hosts)`: collects from each host (no confirm function), ConnectFailed -> errors,
   CommandFailed -> already in outputs, both a WARNING (SCAN), then add_scan. Returns the scan.
-- Next: S8c2, menu option 5 "Static scan" over the hosts that were OK. Then try it against SW1. Later, its own step: tell a refused host key apart (idea B, not decided).
+  S8c2, menu option 5 "Static scan": scans the hosts that were OK at the last check, prints the summary.
+- Next: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -149,7 +150,7 @@ Update this section in the commit of every step.
   [ ] First real test against SW1.
   [x] S8b3: show hosts gets a Connected column: OK, the reason, or not checked.
   [x] S8c1: `Project.run_static_scan(hosts)`, one try with two excepts (ConnectFailed, CommandFailed).
-  [ ] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
+  [x] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
 
 ### Milestone 1, encrypted projects (done)

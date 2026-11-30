@@ -109,6 +109,7 @@ class Menu:
             print("  2. Add host")
             print("  3. Remove host")
             print("  4. Show log")
+            print("  5. Static scan")
             print("  q. Close project")
             choice = self.ask("Choose: ")
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
@@ -121,10 +122,12 @@ class Menu:
                     self.remove_host_menu()
                 elif choice == "4":
                     self.show_log_menu()
+                elif choice == "5":
+                    self.static_scan_menu()
                 elif choice.lower() == "q":
                     self.project = None
                 else:
-                    print("Please type 1, 2, 3, 4 or q.", file=sys.stderr)
+                    print("Please type 1, 2, 3, 4, 5 or q.", file=sys.stderr)
             except (ValueError, OSError) as error:
                 print(f"Error: {error}", file=sys.stderr)
 
@@ -150,6 +153,21 @@ class Menu:
             else:
                 connected = make_printable(self.connectivity[host.ip])  # the reason can hold device text
             print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{connected}")
+
+    def static_scan_menu(self) -> None:
+        """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
+
+        Raises OSError if the scan can't be saved (project_menu shows it)."""
+        # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
+        hosts = [
+            host for host in self.project.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None
+        ]
+        if not hosts:
+            print()
+            print("No connected hosts to scan.")
+            return
+        scan = self.project.run_static_scan(hosts)
+        print(scan.summary())
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
