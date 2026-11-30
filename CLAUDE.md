@@ -74,6 +74,7 @@ tested and committed before the next.
 8. CDP neighbours and link checks (both ends of a link must match).
 9. Suggested fixes; later, applying them safely (revert timer, confirmation).
 10. SNMP / traffic analysis.
+11. Known vulnerabilities: Cisco's public CSAF advisories, downloaded and compared locally (see V below).
 
 ## Current status
 Update this section in the commit of every step.
@@ -153,6 +154,24 @@ Update this section in the commit of every step.
   [x] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
   [x] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`. `StaticScan.collect` runs all topics.
   [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
+- [ ] V. Known vulnerabilities from Cisco's CSAF advisories (decided by me: download and compare locally)
+  Nothing about the network is ever sent out: the only request is the same public download for everyone.
+  Works offline: the files can be copied to an isolated network and imported.
+  Data: https://www.cisco.com/.well-known/csaf/ (static files, no search, no account). index.txt lists every
+  advisory, changes.csv adds each file's last change time (for updates). ~2000 advisories, all Cisco products.
+  Affected versions are listed one by one (product_tree: product_version -> service_pack "16.9.1" with a
+  product_id), so the check is an exact match of the device's version, never a version comparison.
+  Limits: versions only for Software Checker products (IOS, IOS XE are), no fixed releases listed.
+  Stored in a shared folder, not in a project (public data, same for every project, not encrypted):
+  `Path.home() / ".netaudit" / "advisories"`: raw csaf/ files (to rebuild the index), changes.csv, index.json
+  (version -> advisories). Code in `netaudit/advisories.py`, not in Project.
+  [ ] V1: verify the format with one real IOS XE advisory saved as a test sample (product_status, classic IOS
+      versions, whether .asc signatures exist next to the files).
+  [ ] V2: read_advisory: one CSAF file -> advisory info + affected versions.
+  [ ] V3: build_index(folder) -> index.json.
+  [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
+  [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
+  [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
