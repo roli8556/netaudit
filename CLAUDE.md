@@ -83,12 +83,12 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 507 passed.
+  Expected: 510 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S6b, `CommandFailed`: `run` turns Netmiko's ReadException/WriteException and OSError into it,
-  after closing the session (a late answer could be read as the next command's output). Later `run` calls: RuntimeError.
-- Next: S7b2, `_collect` catches CommandFailed, stores `COMMAND_FAILED + error` in `outputs[ip][command]`, re-raises.
-  Then S7c1 `add_scan` + `summary()` (also counts failed commands), S7c2 `set_host_key`, S7d menu.
+- Last finished step: S7b2, `_collect` catches CommandFailed, stores `COMMAND_FAILED + error` in `outputs[ip][command]`
+  and raises it again (the host is done). `COMMAND_FAILED` is a constant in scans.py, so readers can check for it.
+- Next: S7c1 `add_scan` + `summary()` (also counts failed commands), then S7c2 `set_host_key`, S7d menu.
+  Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -121,7 +121,7 @@ Update this section in the commit of every step.
 - [ ] S7. The first static scan: show version of a host, log a summary, save a new host key
   [x] S7a: `StaticScan` with `outputs` and `errors`, in SCAN_TYPES.
   [x] S7b: `collect_device_info(connection)` with `DEVICE_INFO_COMMANDS` (a tuple, "show version" for now), through `_collect`.
-  [ ] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
+  [x] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
   [ ] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`.
   [ ] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log.
   [ ] S7d: Menu "Static scan" of one chosen host (all hosts in Milestone 3): asks about unknown keys, prints the output, catches SSH errors.

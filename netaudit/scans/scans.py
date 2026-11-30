@@ -5,8 +5,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from netaudit.connection import Connection
+from netaudit.connection import CommandFailed, Connection
 from netaudit.enc_handler import EncHandler
+
+COMMAND_FAILED = "Netaudit Command failed: "  # prefix for a command's output when it failed
 
 
 @dataclass(kw_only=True)
@@ -45,7 +47,8 @@ class StaticScan(Scan):
     One scan covers many hosts. A host that fails doesn't fail the scan: its error is kept in errors."""
     # Host IP -> command -> the device's raw output, e.g. {"192.0.2.11": {"show version": "Cisco IOS ..."}}
     outputs: dict[str, dict[str, str]] = field(default_factory=dict)
-    # Host IP -> why collecting from it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
+    # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
+    # A command that fails after connecting is stored in outputs instead, starting with COMMAND_FAILED.
     errors: dict[str, str] = field(default_factory=dict)
 
     def collect_device_info(self, connection: Connection) -> None:
@@ -55,11 +58,16 @@ class StaticScan(Scan):
     def _collect(self, connection: Connection, commands: tuple[str, ...]) -> None:
         """Run each command on the open connection and store its output under the host's IP.
 
-        Adds to what is already stored for that host. Errors from run() are not caught here:
-        the caller that loops over the hosts records them in errors."""
+        Adds to what is already stored for that host. If a command fails (CommandFailed), COMMAND_FAILED and the
+        error are stored as its output, and the error is raised again: the session is closed, so the host is done.
+        Other errors (like ValueError for a command not in READ_COMMANDS) are not caught."""
         host_outputs = self.outputs.setdefault(connection.host.ip, {})
         for command in commands:
-            host_outputs[command] = connection.run(command)
+            try:
+                host_outputs[command] = connection.run(command)
+            except CommandFailed as error:
+                host_outputs[command] = f"{COMMAND_FAILED}{error}"
+                raise  # the session is closed: stop collecting from this host
 
 
 # All scan types that can be loaded. Every new scan class needs a line here.

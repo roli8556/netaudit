@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from netaudit.connection import READ_COMMANDS
+from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
-from netaudit.scans.scans import DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
 
 
 @dataclass
@@ -182,3 +182,52 @@ def test_each_host_gets_its_own_outputs() -> None:
 def test_every_device_info_command_is_an_allowed_read_command() -> None:
     """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
     assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
+
+
+class FailingConnection(FakeConnection):
+    """A connection whose run raises the given error on one command, like a device that stops answering."""
+
+    def __init__(self, ip: str, failing_command: str, error: Exception) -> None:
+        """Remember which command fails and with what."""
+        super().__init__(ip)
+        self.failing_command = failing_command
+        self.error = error
+
+    def run(self, command: str) -> str:
+        """Fail on the failing command, else answer like FakeConnection."""
+        if command == self.failing_command:
+            self.sent.append(command)
+            raise self.error
+        return super().run(command)
+
+
+def test_a_failed_command_is_stored_with_the_prefix_and_raised_again() -> None:
+    """The failure is kept in outputs under that command, and the caller still gets CommandFailed."""
+    scan = StaticScan()
+    error = CommandFailed("'show version' on 192.0.2.11 failed: no prompt")
+    with pytest.raises(CommandFailed) as caught:
+        scan._collect(FailingConnection("192.0.2.11", "show version", error), ("show version",))
+    assert caught.value is error  # the same exception, not a new one
+    assert scan.outputs["192.0.2.11"]["show version"] == f"{COMMAND_FAILED}{error}"
+
+
+def test_commands_before_the_failure_keep_their_output_and_none_after_are_sent() -> None:
+    """Earlier output is kept, and the host stops at the failed command."""
+    scan = StaticScan()
+    connection = FailingConnection("192.0.2.11", "show second", CommandFailed("timed out"))
+    with pytest.raises(CommandFailed):
+        scan._collect(connection, ("show first", "show second", "show third"))
+    assert connection.sent == ["show first", "show second"]
+    assert scan.outputs["192.0.2.11"] == {
+        "show first": "output of show first on 192.0.2.11",
+        "show second": f"{COMMAND_FAILED}timed out",
+    }
+
+
+def test_an_error_that_isnt_command_failed_stores_nothing() -> None:
+    """A ValueError (command not allowed) is a bug, not a device failure: it isn't caught or stored."""
+    scan = StaticScan()
+    connection = FailingConnection("192.0.2.11", "show version", ValueError("not an allowed read command"))
+    with pytest.raises(ValueError):
+        scan._collect(connection, ("show version",))
+    assert scan.outputs == {"192.0.2.11": {}}
