@@ -1,16 +1,20 @@
 """Tests for netaudit/project.py."""
 
+import base64
 import json
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+import paramiko
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from conftest import PROJECT_PASSWORD
+from netaudit import connection as connection_module
 from netaudit import project as project_module
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
@@ -822,3 +826,94 @@ def test_load_of_damaged_project_names_the_file(created: Project) -> None:
     (created.path / "hosts.enc").write_text("broken", encoding="utf-8")
     with pytest.raises(ValueError, match="hosts.enc is damaged"):
         Project.load(created.path, PROJECT_PASSWORD)
+
+
+class FakeDevices:
+    """Stands in for NetauditSSH: devices that log in fine, unless their IP is in failing.
+
+    A device with a key offers it to the HostKeyPolicy, as Paramiko would at the first connection."""
+
+    failing: set[str] = set()  # IPs whose login fails
+    keys: dict[str, str] = {}  # IP -> the key text that device sends
+
+    def __init__(self, host_key_policy: Any, **netmiko_args: Any) -> None:
+        """Offer the device's key to the policy, then fail or succeed."""
+        ip = netmiko_args["host"]
+        if ip in self.keys:
+            key_type, key_data = self.keys[ip].split(" ")
+            key = paramiko.PKey.from_type_string(key_type, base64.b64decode(key_data))
+            host_key_policy.missing_host_key(paramiko.SSHClient(), ip, key)
+        if ip in self.failing:
+            raise OSError("Socket is closed")
+
+    def disconnect(self) -> None:
+        """Nothing to close."""
+
+
+@pytest.fixture
+def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
+    """Make Connection log in to FakeDevices instead of the network. Each test starts with none failing."""
+    monkeypatch.setattr(FakeDevices, "failing", set())
+    monkeypatch.setattr(FakeDevices, "keys", {})
+    monkeypatch.setattr(connection_module, "NetauditSSH", FakeDevices)
+    return FakeDevices
+
+
+def test_check_connectivity_with_every_host_reachable(created: Project, host: Host, fake_devices: Any) -> None:
+    """Every host is None (OK), and nothing is logged as a warning."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    entries_before = len(created.log.entries)
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None, "192.0.2.12": None}
+    assert len(created.log.entries) == entries_before
+
+
+def test_check_connectivity_records_a_failed_host_and_goes_on(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The failed host gets its reason and a WARNING, and the next host is still checked."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    fake_devices.failing = {"192.0.2.11"}
+    created.check_connectivity(None)
+    assert created.connectivity == {
+        "192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed",
+        "192.0.2.12": None,
+    }
+    last = created.log.entries[-1]
+    assert last.message == "Could not connect to 192.0.2.11: Socket is closed"
+    assert last.level == LogLevel.WARNING
+
+
+def test_check_connectivity_stores_a_key_trusted_on_the_way(created: Project, host: Host, fake_devices: Any) -> None:
+    """A first-time key the user trusts is stored on the host and in hosts.enc."""
+    created.add_host(host)
+    key = new_key_text()
+    fake_devices.keys = {"192.0.2.11": key}
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity == {"192.0.2.11": None}
+    assert host.ssh_host_public_key == key
+    assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
+
+
+def test_check_connectivity_doesnt_store_a_key_when_the_login_fails(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The key is trusted first, but the login fails after: not stored, so it is asked again next time."""
+    created.add_host(host)
+    fake_devices.keys = {"192.0.2.11": new_key_text()}
+    fake_devices.failing = {"192.0.2.11"}
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity["192.0.2.11"] is not None
+    assert host.ssh_host_public_key is None
+
+
+def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devices: Any) -> None:
+    """A host removed since the last check is gone from the result."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.check_connectivity(None)
+    created.remove_host("192.0.2.12")
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None}

@@ -83,14 +83,16 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 531 passed.
+  Expected: 536 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
   S7c2, `Project.set_host_key(ip, key)`: stores a first-time key (never replaces one), saves hosts.enc, SECURITY log.
   S8a1, `ConnectFailed`: `__enter__` turns every connect failure (Netmiko's SSHException subclasses, ReadException,
   WriteException, ValueError, OSError) into it, with the first line of Netmiko's message.
-- Next: S8a2, `Project.check_connectivity`. Later, its own step: tell a refused host key apart (idea B, not decided).
+  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, result in
+  `project.connectivity` (IP -> None if OK, else why), WARNING per failed host, a trusted new key stored with set_host_key.
+- Next: S8b, the menu. Later, its own step: tell a refused host key apart (idea B, not decided).
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -129,8 +131,8 @@ Update this section in the commit of every step.
   [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
-  [ ] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
-      A trusted new key -> set_host_key. A failure -> WARNING in the log. Returns {ip: None if OK, else why}.
+  [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
+      A trusted new key -> set_host_key. A failure -> WARNING in the log. Result in `project.connectivity`.
   [ ] S8b: Menu: run it on load and after add host, "Show hosts (2 connected, 1 not)", status per host in show hosts,
       the confirm function (fingerprint, yes/no). First real test against SW1.
   [ ] S8c: Menu "Static scan" over the hosts that were OK. Still records errors and failed commands.
@@ -248,6 +250,9 @@ Order: A, C, D (structure), then B (encryption), then E.
 - Connectivity (decided by me): checked with a full SSH login when a project loads and after adding a host,
   one host at a time in the foreground (so first-time key questions can be asked), result in memory only.
   Cost accepted: every load is one login attempt per device, so a wrong password adds a failed login each time.
+  `with Connection(...) as connection:` (the short form, decided by me): a new key is only stored if the whole login
+  worked, so a trusted key with a failed login is asked again next time. Never read `connection` after the `with`
+  in a loop: if __enter__ failed it still holds the previous host's connection.
 - Two kinds of scan (decided by me): StaticScan (collects configs and show output, then checks them) and LiveScan
   (monitors the network while it runs, Milestone 10, not written yet). One scan covers many hosts.
 - A host that fails doesn't fail the scan (decided by me). `scan.errors` is only for hosts we couldn't connect to.
