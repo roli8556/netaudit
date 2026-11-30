@@ -84,43 +84,20 @@ Update this section in the commit of every step.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
   Expected: 619 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
-  `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
-  S7c2, `Project.set_host_key(ip, key)`: stores a first-time key (never replaces one), saves hosts.enc, SECURITY log.
-  S8a1, `ConnectFailed`: `__enter__` turns every connect failure (Netmiko's SSHException subclasses, ReadException,
-  WriteException, ValueError, OSError) into it, with the first line of Netmiko's message.
-  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, fills
-  `project.connectivity` {ip: None if OK, else why}. WARNING with the reason per failed host. A trusted new key is stored with set_host_key.
-  S8b1, `Menu.confirm_host_key(ip, fingerprint)`: the ConfirmHostKey the menu passes in. y = True, Enter/n = False,
-  a wrong answer asks again (it runs inside the SSH connect, so it must not raise).
-  S8b2: the check runs at the start of project_menu (create and load) and after add host,
-  the menu shows "Show hosts (2 connected, 1 not)", remove_host drops its IP. Add host prints why the new host
-  couldn't log in (stderr), not only in the log. No "Checking..." line (decided by me).
-  test_menu.py replaces Project.check_connectivity in every test (ConnectivityRecorder), so no test connects.
-  S8b3, show hosts has a last column Connected: OK, the reason (made printable), or not checked.
-  S8c1, `Project.run_static_scan()`: collects from each host OK in `connectivity` (no confirm function), ConnectFailed -> errors,
-  CommandFailed -> already in outputs, both a WARNING (SCAN), then add_scan. Returns the scan.
-  S8c2, menu option 5 "Scan" opens `scan_menu` (types of scan; only 1. Static scan so far). Static scan runs
-  on the hosts that were OK at the last check and prints the summary.
-  TEMPORARY: after a static scan the menu calls `scan.check()` and `Menu.print_findings` prints every field of every
-  finding, for testing in the lab. Remove later (check() moves into run_static_scan in F5b).
-  F1, `netaudit/findings.py`: Severity (INFO, LOW, MEDIUM, HIGH) and Finding (rule, host_ip, severity, problem,
-  fix, where, origin_command), data only.
-  F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
-  IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
-  F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime as a timedelta, config_register,
-  last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
-  One regex per fact, None when not found, hostname checked with is_valid_hostname.
-  F4, `netaudit/rules.py`: check_config_register: one HIGH finding when the register is 0x2142 now OR will be
-  at the next reload (one if, one finding, decided by me).
-  check_uptime: up longer than 6 months LOW, 1 year MEDIUM, 2 years HIGH (Cisco updates about twice a year, decided
-  by me), the message says when the image was compiled. Limits are UPTIME_*_DAYS constants in rules.py. (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
-  F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
-  outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
-- Next: V4, update_advisories: download changes.csv and the advisories that changed (first internet access).
-  New code in the plain style (decided by me): normal loops and ifs, no comprehensions or .get() shortcuts.
-  Also still open: F5b, run_static_scan calls check(), the summary counts findings.
-- Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
+- Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
+  ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
+  load and after add host (project.connectivity, confirm_host_key, Connected column); Scan menu with Static scan;
+  Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
+  milestone V started: V1 samples, V2 read_advisory, V3 build_index.
+- Next session, in this order:
+  1. Go through what we wrote in advisories.py together until I understand it: read_advisory (the tree walk with
+     the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
+     asdict, the .tmp write). I understood WHAT it does, not yet every line.
+  2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Plan it first.
+  3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
+  Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
+  temporarily now with print_findings).
+- Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
