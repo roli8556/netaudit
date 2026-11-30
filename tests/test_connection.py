@@ -7,9 +7,10 @@ import paramiko
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from netmiko.exceptions import ReadTimeout, WriteException
 
 from netaudit import connection as connection_module
-from netaudit.connection import Connection, HostKeyPolicy, NetauditSSH
+from netaudit.connection import CommandFailed, Connection, HostKeyPolicy, NetauditSSH
 from netaudit.host import Host
 
 
@@ -149,6 +150,75 @@ def test_run_outside_the_with_block_raises_runtime_error() -> None:
     """Without an open session there is nothing to send to."""
     connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None)
     with pytest.raises(RuntimeError, match="not open"):
+        connection.run("show version")
+
+
+class FailingSession(FakeSession):
+    """A session whose send_command raises the given error, like a device that stopped answering."""
+
+    def __init__(self, error: Exception) -> None:
+        """Remember the error to raise. No policy or arguments: the test puts it on the connection itself."""
+        super().__init__(None)  # type: ignore[arg-type]
+        self.error = error
+
+    def send_command(self, command: str) -> str:
+        """Remember the command, then fail."""
+        self.sent.append(command)
+        raise self.error
+
+
+def open_connection_with(session: FakeSession) -> Connection:
+    """Return a Connection that acts as if it were inside 'with', using this session."""
+    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None)
+    connection._session = session  # type: ignore[assignment]
+    return connection
+
+
+@pytest.mark.parametrize(
+    "error", [ReadTimeout("no prompt"), WriteException("send failed"), OSError("Socket is closed")]
+)
+def test_a_failed_command_raises_command_failed_and_closes_the_session(error: Exception) -> None:
+    """Netmiko's errors come out as our one type, with the original attached, and the session is closed."""
+    session = FailingSession(error)
+    connection = open_connection_with(session)
+    with pytest.raises(CommandFailed, match="'show version' on 192.0.2.11 failed") as caught:
+        connection.run("show version")
+    assert caught.value.__cause__ is error  # raise ... from error
+    assert session.disconnected
+    assert connection._session is None
+
+
+def test_after_a_failed_command_no_more_commands_are_sent() -> None:
+    """The closed session refuses the next command, so a late answer can't be taken as its output."""
+    session = FailingSession(ReadTimeout("no prompt"))
+    connection = open_connection_with(session)
+    with pytest.raises(CommandFailed):
+        connection.run("show version")
+    with pytest.raises(RuntimeError, match="not open"):
+        connection.run("show version")
+    assert session.sent == ["show version"]
+
+
+def test_a_disconnect_that_fails_on_a_dead_socket_still_gives_command_failed() -> None:
+    """Closing an already dead session can raise OSError. That mustn't hide CommandFailed."""
+
+    class DeadSession(FailingSession):
+        """Fails to send, and fails to close."""
+
+        def disconnect(self) -> None:
+            """The socket is gone."""
+            raise OSError("Socket is closed")
+
+    connection = open_connection_with(DeadSession(ReadTimeout("no prompt")))
+    with pytest.raises(CommandFailed):
+        connection.run("show version")
+    assert connection._session is None
+
+
+def test_an_error_that_isnt_from_the_network_is_not_turned_into_command_failed() -> None:
+    """Only sending and reading problems become CommandFailed. Anything else is a bug and comes out as it is."""
+    connection = open_connection_with(FailingSession(TypeError("a bug")))
+    with pytest.raises(TypeError):
         connection.run("show version")
 
 

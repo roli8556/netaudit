@@ -83,11 +83,12 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 501 passed.
+  Expected: 507 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S7b, `StaticScan.collect_device_info(connection)` runs `DEVICE_INFO_COMMANDS` through `_collect`,
-  which stores each output under the host's IP (adds, never replaces).
-- Next: S7c, `Project.add_scan(scan)` (write, add, log a summary) and `Project.set_host_key(ip, key)`.
+- Last finished step: S6b, `CommandFailed`: `run` turns Netmiko's ReadException/WriteException and OSError into it,
+  after closing the session (a late answer could be read as the next command's output). Later `run` calls: RuntimeError.
+- Next: S7b2, `_collect` catches CommandFailed, stores `COMMAND_FAILED + error` in `outputs[ip][command]`, re-raises.
+  Then S7c1 `add_scan` + `summary()` (also counts failed commands), S7c2 `set_host_key`, S7d menu.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -116,10 +117,13 @@ Update this section in the commit of every step.
   [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [x] S5b1: the policy checks stored keys too.
   [x] S5b2: `NetauditSSH` uses the policy in `_build_ssh_client`, `__enter__` creates it, `system_host_keys`/`alt_host_keys` False.
 - [x] S6. `connection.run(command)`: only commands from `READ_COMMANDS` (a frozenset, exact match)
+- [x] S6b. `CommandFailed`, our own error class: a command failed and the session is closed
 - [ ] S7. The first static scan: show version of a host, log a summary, save a new host key
   [x] S7a: `StaticScan` with `outputs` and `errors`, in SCAN_TYPES.
   [x] S7b: `collect_device_info(connection)` with `DEVICE_INFO_COMMANDS` (a tuple, "show version" for now), through `_collect`.
-  [ ] S7c: `Project.add_scan(scan)` (write, add, log a summary) and `Project.set_host_key(ip, key)`.
+  [ ] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
+  [ ] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`.
+  [ ] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log.
   [ ] S7d: Menu "Static scan" of one chosen host (all hosts in Milestone 3): asks about unknown keys, prints the output, catches SSH errors.
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
 
@@ -165,6 +169,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
 - `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects, closes, and `run` sends commands from `READ_COMMANDS`.
+  CommandFailed (a command failed, the session is closed).
   HostKeyPolicy (every trust decision about a device key) and NetauditSSH (Netmiko's CiscoIosSSH using that policy).
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
@@ -233,7 +238,11 @@ Order: A, C, D (structure), then B (encryption), then E.
   connect again" (considered and declined by me). `HostKeyPolicy` calls it; only `is True` trusts. None = nobody to ask.
 - Two kinds of scan (decided by me): StaticScan (collects configs and show output, then checks them) and LiveScan
   (monitors the network while it runs, Milestone 10, not written yet). One scan covers many hosts.
-- A host that fails doesn't fail the scan (decided by me): its error goes in `scan.errors` and a WARNING in the log.
+- A host that fails doesn't fail the scan (decided by me). `scan.errors` is only for hosts we couldn't connect to.
+  A command that fails is stored in `outputs[ip][command]` as `COMMAND_FAILED + error` (no extra dict, decided by me),
+  and that host stops. Both also get a WARNING in the log. Rules must skip outputs starting with `COMMAND_FAILED`.
+- `run` raises our own `CommandFailed` for sending/reading failures (decided by me), so callers catch one precise type
+  and never import Netmiko. A device's own error text (`% Invalid input`) is normal output, for the parser to spot.
 - StaticScan stores raw output, so it can be parsed again later (Milestone 4) without connecting.
 - StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
   each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).

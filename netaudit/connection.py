@@ -9,6 +9,7 @@ from types import TracebackType
 import paramiko
 from netmiko import BaseConnection
 from netmiko.cisco.cisco_ios import CiscoIosSSH
+from netmiko.exceptions import ReadException, WriteException
 
 from netaudit.host import Host, is_valid_host_public_key
 
@@ -19,6 +20,10 @@ ConfirmHostKey = Callable[[str, str], bool]
 
 # The only commands run() sends: read-only, matched exactly. Never filled from a project file or device output.
 READ_COMMANDS = frozenset({"show version"})
+
+
+class CommandFailed(Exception):
+    """A command couldn't be sent or its output not read (timeout, dropped session). The session is closed."""
 
 
 class Connection:
@@ -91,14 +96,30 @@ class Connection:
         """Send one read-only command and return its output as text.
 
         The command must be exactly one of READ_COMMANDS, else ValueError and nothing is sent.
-        Called outside the 'with' block (no open session): RuntimeError."""
+        Called outside the 'with' block (no open session): RuntimeError.
+        If sending or reading fails, the session is closed (a late answer could be read as the next
+        command's output) and CommandFailed is raised. Later run() calls then raise RuntimeError."""
         if command not in READ_COMMANDS:
             # repr() shows hidden characters like a line break, so an injection attempt is visible in the message
             raise ValueError(f"{command!r} is not an allowed read command")
         if self._session is None:
             raise RuntimeError("Connection is not open: use run() inside a 'with' block")
-        # Netmiko sends the command, waits for the prompt and returns everything in between
-        return self._session.send_command(command)
+        try:
+            # Netmiko sends the command, waits for the prompt and returns everything in between
+            return self._session.send_command(command)
+        except (ReadException, WriteException, OSError) as error:  # ReadTimeout is a ReadException
+            self._close_after_failure()
+            raise CommandFailed(f"{command!r} on {self.host.ip} failed: {error}") from error
+
+    def _close_after_failure(self) -> None:
+        """Close a session that can't be trusted any more. A dead socket may refuse even that: ignored."""
+        session = self._session
+        self._session = None  # first, so the session counts as closed even if disconnect fails
+        if session is not None:
+            try:
+                session.disconnect()
+            except OSError:
+                pass  # already dead: nothing more to close
 
 
 class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
