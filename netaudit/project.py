@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime
 
 from netaudit.enc_handler import EncHandler
-from netaudit.host import Host
+from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
 from netaudit.scans.scans import SCAN_TYPES, Scan
 
@@ -168,6 +168,33 @@ class Project:
             raise
         self.log.write(LogEntry(f"Removed host {ip}", LogCategory.HOST), self.enc_handler)
         return host
+
+    def set_host_key(self, ip: str, key: str) -> None:
+        """Store the SSH host public key of a device trusted at its first connection, and save the hosts.
+
+        Raises ValueError if no host has this IP, if the host already has a stored key, or if key isn't a
+        valid "type base64" key. A stored key is never replaced here: a changed key may be a man-in-the-middle.
+        If saving fails, the key is taken off again, so memory and file still match."""
+        for host in self.hosts:
+            if host.ip == ip:
+                break
+        else:
+            raise ValueError(f"No host with IP {ip!r}")
+        if host.ssh_host_public_key is not None:
+            raise ValueError(f"Host {ip} already has a stored host key, and it is never replaced")
+        if not is_valid_host_public_key(key):  # assigning a field doesn't run Host.__post_init__, so check here
+            raise ValueError(f"Invalid SSH host public key for {ip}")
+        host.ssh_host_public_key = key
+        try:
+            self.save_hosts()
+        except OSError:
+            host.ssh_host_public_key = None
+            raise
+        key_type = key.split(" ")[0]  # e.g. "ssh-ed25519"
+        self.log.write(
+            LogEntry(f"Stored SSH host key of {ip} ({key_type})", LogCategory.HOST, LogLevel.SECURITY),
+            self.enc_handler,
+        )
 
     def load_scans(self) -> None:
         """Load the scans (encrypted JSON files) from the scans directory in the project directory.

@@ -66,7 +66,7 @@ class StaticScan(Scan):
         return f"StaticScan: {hosts} hosts, {len(self.errors)} could not connect, {failed_commands} commands failed"
 
     def collect(self, connection: Connection) -> None:
-        """Collect everything with all collect_* methods, storing the outputs under the host's IP.
+        """Collect everything with all collect_* methods for one host, storing the outputs under the host's IP.
 
         A failed command is stored in outputs and raises CommandFailed, which stops the rest for this host."""
         self.collect_device_info(connection)

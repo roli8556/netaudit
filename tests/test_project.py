@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from conftest import PROJECT_PASSWORD
 from netaudit import project as project_module
@@ -685,6 +687,62 @@ def test_remove_host_that_cant_be_saved_is_put_back(created: Project, host: Host
     with pytest.raises(OSError):
         created.remove_host("192.0.2.11")
     assert created.hosts == [host, second]
+
+
+def new_key_text() -> str:
+    """Return a new, valid Ed25519 public key as Host stores it: "ssh-ed25519 AAAA..."."""
+    public_key = Ed25519PrivateKey.generate().public_key()
+    return public_key.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+
+
+def test_set_host_key_stores_saves_and_logs_it(created: Project, host: Host) -> None:
+    """The key is on the host, in hosts.enc, and logged as a SECURITY event."""
+    created.add_host(host)
+    key = new_key_text()
+    created.set_host_key("192.0.2.11", key)
+    assert host.ssh_host_public_key == key
+    assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
+    last = created.log.entries[-1]
+    assert last.message == "Stored SSH host key of 192.0.2.11 (ssh-ed25519)"
+    assert last.category == LogCategory.HOST
+    assert last.level == LogLevel.SECURITY
+
+
+def test_set_host_key_of_unknown_ip_raises(created: Project, host: Host) -> None:
+    """There must be a host to store the key on."""
+    created.add_host(host)
+    with pytest.raises(ValueError, match="No host"):
+        created.set_host_key("192.0.2.99", new_key_text())
+
+
+def test_set_host_key_never_replaces_a_stored_key(created: Project, host: Host) -> None:
+    """A second key for the same host is refused, and the first one is kept."""
+    created.add_host(host)
+    first = new_key_text()
+    created.set_host_key("192.0.2.11", first)
+    with pytest.raises(ValueError, match="already has a stored host key"):
+        created.set_host_key("192.0.2.11", new_key_text())
+    assert host.ssh_host_public_key == first
+
+
+@pytest.mark.parametrize("key", ["not a key", "ssh-dss AAAAB3NzaC1kc3M=", ""])
+def test_set_host_key_refuses_an_invalid_key(created: Project, host: Host, key: str) -> None:
+    """Assigning skips Host.__post_init__, so set_host_key checks the key itself."""
+    created.add_host(host)
+    with pytest.raises(ValueError, match="Invalid SSH host public key"):
+        created.set_host_key("192.0.2.11", key)
+    assert host.ssh_host_public_key is None
+
+
+def test_set_host_key_that_cant_be_saved_is_taken_off(created: Project, host: Host) -> None:
+    """If hosts.enc can't be written, the host has no key in memory either, and nothing is logged."""
+    created.add_host(host)
+    entries_before = len(created.log.entries)
+    created.path = created.path / "missing"  # saving now fails
+    with pytest.raises(OSError):
+        created.set_host_key("192.0.2.11", new_key_text())
+    assert host.ssh_host_public_key is None
+    assert len(created.log.entries) == entries_before
 
 
 def test_load_hosts_with_duplicate_ips_raises(created: Project, host: Host) -> None:
