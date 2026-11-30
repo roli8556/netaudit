@@ -1,0 +1,74 @@
+"""Tests for netaudit/advisories.py, with real Cisco advisories saved in tests/samples/csaf/ (see its README)."""
+
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from netaudit.advisories import Advisory, read_advisory
+
+CSAF_SAMPLES = Path(__file__).parent / "samples" / "csaf"
+
+
+def test_read_an_ios_xe_advisory() -> None:
+    """Everything netaudit needs is read from the IOS XE sample, as published."""
+    advisory = read_advisory(CSAF_SAMPLES / "cisco-sa-iosxe-tls-dos-tvgldezl.json")
+    assert advisory.id == "cisco-sa-iosxe-tls-dos-TVgLDEZL"
+    assert advisory.title == "Cisco IOS XE Software TLS Memory Exhaustion Denial of Service Vulnerability"
+    assert advisory.url.endswith("/CiscoSecurityAdvisory/cisco-sa-iosxe-tls-dos-TVgLDEZL")
+    assert advisory.cves == ["CVE-2026-20004"]
+    assert advisory.cvss == 7.4
+    assert advisory.severity == "HIGH"
+    assert list(advisory.affected) == ["Cisco IOS XE Software"]
+    versions = advisory.affected["Cisco IOS XE Software"]
+    assert len(versions) == 180
+    assert "16.9.1" in versions and "17.3.8a" in versions
+    assert "17.18.2" not in versions  # the lab switch isn't affected
+
+
+def test_read_a_classic_ios_advisory_with_two_families() -> None:
+    """Classic IOS is the family "IOS": its versions are kept apart from IOS XE's."""
+    advisory = read_advisory(CSAF_SAMPLES / "cisco-sa-ios-http-dos-sbv8xrpl-trimmed.json")
+    assert advisory.affected == {
+        "IOS": ["12.2(33)CY", "12.2(33)CY1", "12.2(33)CY2"],
+        "Cisco IOS XE Software": ["3.5.0E", "3.5.1E", "3.5.2E"],
+    }
+    assert advisory.cvss == 7.7
+
+
+def test_an_advisory_can_be_saved_and_loaded_back() -> None:
+    """The reason Advisory is a dataclass: asdict and Advisory(**data) give the same advisory back."""
+    advisory = read_advisory(CSAF_SAMPLES / "cisco-sa-ios-http-dos-sbv8xrpl-trimmed.json")
+    assert Advisory(**asdict(advisory)) == advisory
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{}",  # JSON, but no document
+        '{"document": {"tracking": {"id": "x"}, "title": "t", "references": []}}',  # no own link, no product tree
+        "[1, 2, 3]",  # JSON, but not an object
+        "not json at all",
+    ],
+)
+def test_a_file_that_isnt_an_advisory_raises_value_error_naming_it(tmp_path: Path, text: str) -> None:
+    """Anything netaudit can't read is a ValueError with the file's name, so the caller can skip that file."""
+    path = tmp_path / "broken.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="broken.json is not a CSAF advisory netaudit can read"):
+        read_advisory(path)
+
+
+def test_an_affected_product_missing_from_the_tree_raises_value_error(tmp_path: Path) -> None:
+    """A known_affected ID the tree doesn't have means the file is damaged."""
+    text = (CSAF_SAMPLES / "cisco-sa-ios-http-dos-sbv8xrpl-trimmed.json").read_text(encoding="utf-8")
+    path = tmp_path / "damaged.json"
+    path.write_text(text.replace('"product_id": "CSAFPID-204827"', '"product_id": "CSAFPID-0"'), encoding="utf-8")
+    with pytest.raises(ValueError, match="damaged.json"):
+        read_advisory(path)
+
+
+def test_a_missing_file_raises_os_error(tmp_path: Path) -> None:
+    """A file that can't be read at all isn't a damaged advisory: it is an OSError."""
+    with pytest.raises(OSError):
+        read_advisory(tmp_path / "missing.json")

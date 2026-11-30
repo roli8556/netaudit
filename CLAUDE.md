@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 606 passed.
+  Expected: 615 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -117,7 +117,7 @@ Update this section in the commit of every step.
   by me), the message says when the image was compiled. Limits are UPTIME_*_DAYS constants in rules.py. (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
-- Next: V2, read_advisory in advisories.py (my file with SHARED_FOLDER and ADVISORIES_FOLDER is started).
+- Next: V3, build_index(folder): read_advisory on every file, combined into index.json.
   Also still open: F5b, run_static_scan calls check(), the summary counts findings.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
@@ -173,7 +173,9 @@ Update this section in the commit of every step.
       Every affected ID maps to a version name in the tree. Family names differ: "Cisco IOS XE Software" and
       plain "IOS" for classic IOS: don't hard-code one name. 2898 advisories in index.txt. Each file has a .asc
       (PGP signature) and a .sha512 next to it (no .sha256). The two samples are also in the global folder.
-  [ ] V2: read_advisory: one CSAF file -> advisory info + affected versions.
+  [x] V2: `read_advisory(path) -> Advisory` (dataclass: id, title, url, cves, cvss = highest base score,
+      severity, affected = family -> versions). collect_products walks the tree (calls itself). A file it
+      can't read is a ValueError naming it, so V3 can skip just that file. Reads ONE file: V3 loops over all.
   [ ] V3: build_index(folder) -> index.json.
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
@@ -250,6 +252,8 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
+- `netaudit/advisories.py`: SHARED_FOLDER and ADVISORIES_FOLDER (in the user's home folder), Advisory and
+  read_advisory (one Cisco CSAF file -> what netaudit needs from it).
 - `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
