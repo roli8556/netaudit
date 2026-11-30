@@ -26,6 +26,10 @@ class CommandFailed(Exception):
     """A command couldn't be sent or its output not read (timeout, dropped session). The session is closed."""
 
 
+class ConnectFailed(Exception):
+    """Connecting or logging in to a host failed (timeout, wrong password, refused host key). Nothing is left open."""
+
+
 class Connection:
     """One SSH session to one host. Use it with 'with', so it is always closed:
 
@@ -59,26 +63,33 @@ class Connection:
     def __enter__(self) -> "Connection":
         """Connect, log in and turn off paging. Returns this Connection.
 
-        The device's public key is checked by HostKeyPolicy. A refused key raises paramiko.SSHException,
-        other failures (timeout, wrong password) raise Netmiko's own errors."""
-        # NetauditSSH connects right away, as Netmiko's ConnectHandler would (which can't create our class)
-        self._session = NetauditSSH(
-            HostKeyPolicy(self),
-            device_type="cisco_ios",  # Netmiko still uses it inside
-            host=self.host.ip,
-            port=self.port,
-            username=self.host.ssh_username,
-            password=self.host.ssh_password,
-            secret=self.host.enable_password or "",  # Netmiko wants text, "" means no enable password
-            conn_timeout=self.timeout,
-            use_keys=False,  # log in with the password only, never the user's own SSH key files
-            allow_agent=False,  # or the keys in the user's SSH agent
-            # Replaced by HostKeyPolicy in NetauditSSH. If that ever failed, Netmiko would refuse every device,
-            # never fall back to its default "accept anything"
-            ssh_strict=True,
-            system_host_keys=False,  # never read keys from known_hosts files: they would skip HostKeyPolicy
-            alt_host_keys=False,
-        )
+        The device's public key is checked by HostKeyPolicy. Any failure (refused key, timeout, wrong password,
+        no prompt found) raises ConnectFailed."""
+        try:
+            # NetauditSSH connects right away, as Netmiko's ConnectHandler would (which can't create our class)
+            self._session = NetauditSSH(
+                HostKeyPolicy(self),
+                device_type="cisco_ios",  # Netmiko still uses it inside
+                host=self.host.ip,
+                port=self.port,
+                username=self.host.ssh_username,
+                password=self.host.ssh_password,
+                secret=self.host.enable_password or "",  # Netmiko wants text, "" means no enable password
+                conn_timeout=self.timeout,
+                use_keys=False,  # log in with the password only, never the user's own SSH key files
+                allow_agent=False,  # or the keys in the user's SSH agent
+                # Replaced by HostKeyPolicy in NetauditSSH. If that ever failed, Netmiko would refuse every device,
+                # never fall back to its default "accept anything"
+                ssh_strict=True,
+                system_host_keys=False,  # never read keys from known_hosts files: they would skip HostKeyPolicy
+                alt_host_keys=False,
+            )
+        # Netmiko wraps Paramiko's errors (our HostKeyPolicy's too) in its own SSHException subclasses while
+        # logging in, and raises the others while preparing the session (finding the prompt, turning off paging)
+        except (paramiko.SSHException, ReadException, WriteException, ValueError, OSError) as error:
+            lines = str(error).strip().splitlines()  # Netmiko's messages are long: the first line says what
+            reason = lines[0] if lines else type(error).__name__
+            raise ConnectFailed(f"Could not connect to {self.host.ip}: {reason}") from error
         return self
 
     def __exit__(

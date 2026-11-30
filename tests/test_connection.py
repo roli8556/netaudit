@@ -7,10 +7,10 @@ import paramiko
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from netmiko.exceptions import ReadTimeout, WriteException
+from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout, WriteException
 
 from netaudit import connection as connection_module
-from netaudit.connection import CommandFailed, Connection, HostKeyPolicy, NetauditSSH
+from netaudit.connection import CommandFailed, ConnectFailed, Connection, HostKeyPolicy, NetauditSSH
 from netaudit.host import Host
 
 
@@ -338,3 +338,55 @@ def test_a_changed_key_is_refused_even_when_trusting_all_and_the_user_says_yes()
         policy.missing_host_key(paramiko.SSHClient(), "192.0.2.11", new_device_key())  # a different key
     assert confirm.calls == []
     assert policy.connection.new_host_public_key is None
+
+def failing_to_connect(error: Exception) -> type:
+    """Return a stand-in for NetauditSSH that fails to connect with error, as Netmiko would."""
+
+    class FailingToConnect:
+        """Raises while being created, like NetauditSSH when connecting or logging in fails."""
+
+        def __init__(self, host_key_policy: HostKeyPolicy, **netmiko_args: Any) -> None:
+            """Fail right away."""
+            raise error
+
+    return FailingToConnect
+
+
+@pytest.mark.parametrize(
+    "error, first_line",
+    [
+        (NetmikoTimeoutException("TCP connection to device failed.\n\nCommon causes ..."), "TCP connection"),
+        (NetmikoAuthenticationException("Authentication to device failed.\n\nCommon causes ..."), "Authentication"),
+        (ReadTimeout("Pattern not detected"), "Pattern not detected"),
+        (ValueError("Router prompt not found: ''"), "Router prompt not found"),
+        (OSError("Socket is closed"), "Socket is closed"),
+    ],
+)
+def test_a_failed_connect_raises_connect_failed_with_the_first_line(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, first_line: str
+) -> None:
+    """Every way Netmiko can fail becomes our one type, with a short reason and the original attached."""
+    monkeypatch.setattr(connection_module, "NetauditSSH", failing_to_connect(error))
+    connection = Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None)
+    with pytest.raises(ConnectFailed, match=f"Could not connect to 192.0.2.11: {first_line}") as caught:
+        with connection:
+            pass
+    assert "Common causes" not in str(caught.value)  # only the first line
+    assert caught.value.__cause__ is error
+    assert connection._session is None
+
+
+def test_a_failed_connect_with_no_message_names_the_error_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error without text still gives a reason."""
+    monkeypatch.setattr(connection_module, "NetauditSSH", failing_to_connect(OSError()))
+    with pytest.raises(ConnectFailed, match="Could not connect to 192.0.2.11: OSError"):
+        with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None):
+            pass
+
+
+def test_an_error_that_isnt_from_connecting_is_not_turned_into_connect_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only connection problems become ConnectFailed. A bug comes out as it is."""
+    monkeypatch.setattr(connection_module, "NetauditSSH", failing_to_connect(TypeError("a bug")))
+    with pytest.raises(TypeError):
+        with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None):
+            pass

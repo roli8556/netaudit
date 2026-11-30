@@ -83,12 +83,14 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 524 passed.
+  Expected: 531 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
   S7c2, `Project.set_host_key(ip, key)`: stores a first-time key (never replaces one), saves hosts.enc, SECURITY log.
-- Next: S8a, `Project.check_connectivity(confirm_host_key)`. First check in Netmiko which errors a failed connect raises.
+  S8a1, `ConnectFailed`: `__enter__` turns every connect failure (Netmiko's SSHException subclasses, ReadException,
+  WriteException, ValueError, OSError) into it, with the first line of Netmiko's message.
+- Next: S8a2, `Project.check_connectivity`. Later, its own step: tell a refused host key apart (idea B, not decided).
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -126,7 +128,8 @@ Update this section in the commit of every step.
   [x] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`. `StaticScan.collect` runs all topics.
   [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
-  [ ] S8a: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
+  [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
+  [ ] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
       A trusted new key -> set_host_key. A failure -> WARNING in the log. Returns {ip: None if OK, else why}.
   [ ] S8b: Menu: run it on load and after add host, "Show hosts (2 connected, 1 not)", status per host in show hosts,
       the confirm function (fingerprint, yes/no). First real test against SW1.
@@ -175,7 +178,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
 - `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects, closes, and `run` sends commands from `READ_COMMANDS`.
-  CommandFailed (a command failed, the session is closed).
+  CommandFailed (a command failed, the session is closed), ConnectFailed (connecting or logging in failed).
   HostKeyPolicy (every trust decision about a device key) and NetauditSSH (Netmiko's CiscoIosSSH using that policy).
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
