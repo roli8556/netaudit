@@ -49,8 +49,6 @@ tested and committed before the next.
 ## Design principles
 - **Start simple.** Only add files, classes and layers when they are actually needed. We need to avoid bloat as much as possible.
   Prefer a few clear modules over many small ones. No abstractions "for later".
-- **A new audit rule should be easy to add,** ideally by adding one file, without touching
-  the rest of the code. Keep this in mind when we get to rules.
 - **Clear, readable code over clever code.** Descriptive names, short functions, type hints,
   a docstring on every function and class.
 - **Add dependencies one at a time,** and explain why each one is needed.
@@ -268,7 +266,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   `privilege_level` is the SSH user's level at login (0-15, checked when set). It is not a write protection.
 - Device output is parsed in `parsers.py`, not by Host (decided by me): one plain class of facts per command,
   created from the raw output (`ParseShowVersion(output)`, parsing in `__init__`): facts always come from a device,
-  so rule tests build them from a short piece of text too. Rules are never methods of it: separate, one file each.
+  so rule tests build them from a short piece of text too. Rules are never methods of it: they are functions in rules.py.
   Every parser class is named Parse + the command in CapWords (decided by me): ParseShowVersion,
   later e.g. ParseShowInterfacesTrunk. Host only checks the values it gets.
 - `__post_init__` only runs when a Host is created, not when a field is assigned later. The parser must check
