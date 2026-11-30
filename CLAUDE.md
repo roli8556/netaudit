@@ -81,7 +81,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 575 passed.
+  Expected: 582 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -109,8 +109,8 @@ Update this section in the commit of every step.
   F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime, config_register,
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
-- Next:
-  F4 the first rule, F5 scan.findings filled in run_static_scan.
+  F4, `netaudit/rules.py`: check_config_register (0x2142 -> HIGH finding).
+- Next: F5, scan.findings filled in run_static_scan (parse, run rules), saved with the scan, shown after a scan.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -153,7 +153,8 @@ Update this section in the commit of every step.
   [x] F3: ParseShowVersion(output) -> facts (hostname, version, image, uptime, config register,
       last reload reason, compile date). Rule idea (decided by me): config register 0x2142 = password recovery
       mode, dangerous on a production device. The compile date shows how old the software is.
-  [ ] F4: the first rule on ParseShowVersion -> list[Finding].
+  [x] F4: `rules.py`, `check_config_register(host_ip, facts)`: 0x2142 -> one HIGH finding, anything else or
+      unknown (None) -> []. Rules are plain functions (decided by me).
   [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
@@ -217,6 +218,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
+- `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`

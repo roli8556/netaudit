@@ -1,0 +1,28 @@
+"""Rules: each one takes parsed facts from one host and returns the problems it finds, as a list of Findings.
+
+A rule never connects, parses or prints. An empty list means the rule found nothing."""
+
+from netaudit.findings import Finding, Severity
+from netaudit.parsers import ParseShowVersion
+
+
+def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
+    """Config register 0x2142 means the device ignores its startup config at boot (password recovery mode).
+
+    Returns one HIGH finding for 0x2142, else none. Other values (0x2102, 0x0 on IOL) are not a problem here."""
+    if facts.config_register is None:
+        return []  # unknown: not read from the output
+    if facts.config_register.lower() != "0x2142":  # lower(): the device could write 0X2142
+        return []
+    return [
+        Finding(
+            rule="config-register",
+            host_ip=host_ip,
+            severity=Severity.HIGH,
+            problem="The configuration register is 0x2142: the device skips its startup configuration at boot "
+            "(password recovery). Anyone at the console gets a device with no passwords.",
+            fix="configure terminal\n config-register 0x2102\nend\ncopy running-config startup-config\n"
+            "(the new value takes effect at the next reload)",
+            origin_command="show version",
+        )
+    ]

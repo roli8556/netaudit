@@ -1,0 +1,44 @@
+"""Tests for netaudit/rules.py. Facts are built from short pieces of device output, as on a real device."""
+
+from pathlib import Path
+
+import pytest
+
+from netaudit.findings import Severity
+from netaudit.parsers import ParseShowVersion
+from netaudit.rules import check_config_register
+
+SAMPLES = Path(__file__).parent / "samples"
+
+
+@pytest.mark.parametrize("register", ["0x2142", "0X2142"])
+def test_config_register_0x2142_is_a_high_finding(register: str) -> None:
+    """Password recovery mode gives one HIGH finding that says how to fix it."""
+    facts = ParseShowVersion(f"Configuration register is {register}\n")
+    findings = check_config_register("192.0.2.11", facts)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.rule == "config-register"
+    assert finding.host_ip == "192.0.2.11"
+    assert finding.severity is Severity.HIGH
+    assert "0x2142" in finding.problem
+    assert "config-register 0x2102" in finding.fix
+    assert finding.origin_command == "show version"
+
+
+@pytest.mark.parametrize("register", ["0x2102", "0x0", "0xF"])
+def test_other_config_registers_are_no_finding(register: str) -> None:
+    """The normal value, IOL's 0x0 and others aren't this rule's problem."""
+    facts = ParseShowVersion(f"Configuration register is {register}\n")
+    assert check_config_register("192.0.2.11", facts) == []
+
+
+def test_unknown_config_register_is_no_finding() -> None:
+    """Output without the line gives None, and the rule returns nothing."""
+    assert check_config_register("192.0.2.11", ParseShowVersion("")) == []
+
+
+def test_the_lab_switch_has_no_config_register_finding() -> None:
+    """The IOL sample (0x0) is fine."""
+    facts = ParseShowVersion((SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8"))
+    assert check_config_register("192.0.2.11", facts) == []
