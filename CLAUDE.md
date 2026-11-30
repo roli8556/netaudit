@@ -81,7 +81,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 594 passed.
+  Expected: 595 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -107,7 +107,7 @@ Update this section in the commit of every step.
   fix, where, origin_command), data only.
   F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
   IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
-  F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime, config_register,
+  F3, `netaudit/parsers.py`: ParseShowVersion (hostname, version, image, uptime as a timedelta, config_register,
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
   F4, `netaudit/rules.py`: check_config_register: one HIGH finding when the register is 0x2142 now OR will be

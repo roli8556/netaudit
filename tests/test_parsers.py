@@ -1,6 +1,6 @@
 """Tests for netaudit/parsers.py, with saved output from real devices (tests/samples/)."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from netaudit.parsers import ParseShowVersion
@@ -14,7 +14,7 @@ def test_show_version_from_an_iol_switch() -> None:
     assert facts.hostname == "Switch"
     assert facts.version == "17.18.2"
     assert facts.image == "X86_64BI_LINUX_L2-ADVENTERPRISEK9-M"
-    assert facts.uptime == "56 minutes"
+    assert facts.uptime == timedelta(minutes=56)
     assert facts.config_register == "0x0"
     assert facts.next_config_register is None  # no change pending
     assert facts.last_reload_reason == "Unknown reason"
@@ -33,7 +33,8 @@ def test_show_version_from_classic_ios() -> None:
     assert facts.hostname == "access-1"
     assert facts.version == "15.0(2)SE11"
     assert facts.image == "C2960-LANBASEK9-M"
-    assert facts.uptime == "2 years, 3 weeks, 1 day, 4 hours, 5 minutes"
+    # 2 years (730 days) + 3 weeks (21) + 1 day, and 4 hours + 5 minutes
+    assert facts.uptime == timedelta(days=752, minutes=245)
     assert facts.config_register == "0x2142"
     assert facts.last_reload_reason == "power-on"
     assert facts.compiled == datetime(2014, 1, 30, 2, 4)
@@ -57,14 +58,20 @@ def test_show_version_refuses_an_invalid_hostname() -> None:
     """The hostname is device text: one that breaks Cisco's rules isn't kept, but the uptime still is."""
     facts = ParseShowVersion("../../evil uptime is 1 hour\n")
     assert facts.hostname is None
-    assert facts.uptime == "1 hour"
+    assert facts.uptime == timedelta(hours=1)
 
 
 def test_show_version_with_windows_line_endings() -> None:
     """A \\r before each line break doesn't end up in the values."""
     facts = ParseShowVersion("Switch uptime is 56 minutes\r\nConfiguration register is 0x2102\r\n")
-    assert facts.uptime == "56 minutes"
+    assert facts.uptime == timedelta(minutes=56)
     assert facts.config_register == "0x2102"
+
+
+def test_show_version_uptime_in_singular_and_plural() -> None:
+    """"1 year, 1 week" and "3 years, 2 weeks" are both read."""
+    assert ParseShowVersion("SW uptime is 1 year, 1 week, 1 hour\n").uptime == timedelta(days=372, hours=1)
+    assert ParseShowVersion("SW uptime is 3 years, 2 weeks\n").uptime == timedelta(days=1109)
 
 
 def test_show_version_with_a_compile_date_in_another_form_is_none() -> None:

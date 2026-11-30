@@ -4,7 +4,7 @@ Device output is untrusted. Each value is found with a simple regular expression
 found is None, so rules must treat None as unknown, never as passed."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from netaudit.host import is_valid_hostname
 
@@ -19,8 +19,26 @@ class ParseShowVersion:
         hostname = uptime_line.group(1) if uptime_line else None
         # Device text: only a valid Cisco hostname is kept
         self.hostname: str | None = hostname if is_valid_hostname(hostname) else None
-        # As the device writes it, e.g. "56 minutes". strip: a \r could be left at the end
-        self.uptime: str | None = uptime_line.group(2).strip() if uptime_line else None
+        # The uptime as a length of time, so rules can compare it: "2 years, 3 weeks, 1 day, 4 hours, 5 minutes"
+        # becomes timedelta(days=751, minutes=245). A year counts as 365 days, a week as 7.
+        self.uptime: timedelta | None = None
+        if uptime_line:
+            days = 0
+            minutes = 0
+            # findall gives every (number, unit) pair, e.g. [("2", "year"), ("3", "week"), ...].
+            # "year" also matches "years", as the pattern only needs the start of the word.
+            for number, unit in re.findall(r"(\d+) (year|week|day|hour|minute)", uptime_line.group(2)):
+                if unit == "year":
+                    days += int(number) * 365
+                elif unit == "week":
+                    days += int(number) * 7
+                elif unit == "day":
+                    days += int(number)
+                elif unit == "hour":
+                    minutes += int(number) * 60
+                else:  # minute
+                    minutes += int(number)
+            self.uptime = timedelta(days=days, minutes=minutes)
 
         # "Cisco IOS Software ..., Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 17.18.2, ..."
         # The image is the first (...) on that line, the version runs up to the next space or comma
