@@ -17,6 +17,32 @@ def fake_input(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
     monkeypatch.setattr("builtins.input", lambda prompt="": next(remaining))
 
 
+class ConnectivityRecorder:
+    """Stands in for the network in every menu test: records each check and answers without connecting."""
+
+    def __init__(self) -> None:
+        """No checks yet, every host OK, no error."""
+        self.calls: list[object] = []  # the confirm function each check got
+        self.failing: dict[str, str] = {}  # IP -> the reason that host fails
+        self.error: Exception | None = None  # raised by the check instead of answering
+
+    def check(self, project: Project, confirm_host_key: object) -> dict[str, str | None]:
+        """Record the call, then answer like Project.check_connectivity."""
+        self.calls.append(confirm_host_key)
+        if self.error is not None:
+            raise self.error
+        return {host.ip: self.failing.get(host.ip) for host in project.hosts}
+
+
+@pytest.fixture(autouse=True)
+def connectivity(monkeypatch: pytest.MonkeyPatch) -> ConnectivityRecorder:
+    """Replace Project.check_connectivity in every test here, so no test ever connects to anything."""
+    recorder = ConnectivityRecorder()
+    # A lambda set on the class is a method: Python passes the project as its first argument
+    monkeypatch.setattr(Project, "check_connectivity", lambda project, confirm: recorder.check(project, confirm))
+    return recorder
+
+
 def fake_getpass(monkeypatch: pytest.MonkeyPatch, passwords: list[str]) -> None:
     """Make the menu's getpass() return these passwords one by one, as if the user typed them."""
     remaining = iter(passwords)
@@ -976,3 +1002,62 @@ def test_confirm_host_key_asks_again_after_a_wrong_answer(
     fake_input(monkeypatch, ["yes", "y"])
     assert Menu().confirm_host_key("192.0.2.11", "SHA256:abc123") is True
     assert "Please type y or n." in capsys.readouterr().err
+
+
+def test_project_menu_checks_connectivity_and_shows_the_count(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """Opening the project menu checks every host once, and the menu shows how many logged in."""
+    connectivity.failing = {"192.0.2.12": "Could not connect to 192.0.2.12: TCP connection to device failed."}
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    assert len(connectivity.calls) == 1
+    assert "1. Show hosts (1 connected, 1 not)" in capsys.readouterr().out
+
+
+def test_project_menu_passes_the_menus_confirm_function(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, connectivity: ConnectivityRecorder
+) -> None:
+    """The check gets confirm_host_key itself (not called), so it can ask about new devices."""
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    assert connectivity.calls == [two_hosts.confirm_host_key]
+
+
+def test_a_failed_check_shows_an_error_and_keeps_the_project_open(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """An OSError from the check (hosts.enc locked) is shown, and the project menu still appears."""
+    connectivity.error = OSError("hosts.enc is locked")
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    captured = capsys.readouterr()
+    assert "Error: hosts.enc is locked" in captured.err
+    assert "Project: office" in captured.out
+
+
+def test_add_host_checks_connectivity_again(
+    monkeypatch: pytest.MonkeyPatch, saved: Project, connectivity: ConnectivityRecorder
+) -> None:
+    """After adding, every host is checked, so the new one is in the count."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-new-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    assert len(connectivity.calls) == 1
+    assert menu.connectivity == {"192.0.2.11": None, "192.0.2.20": None}
+
+
+def test_remove_host_takes_it_out_of_the_count(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """A removed host isn't counted as connected or not."""
+    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    fake_input(monkeypatch, ["2", "y"])
+    two_hosts.remove_host_menu()
+    assert two_hosts.connectivity == {"192.0.2.11": None}

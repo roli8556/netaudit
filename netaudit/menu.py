@@ -28,6 +28,7 @@ class Menu:
     def __init__(self) -> None:
         """Start with no project open."""
         self.project: Project | None = None  # the open project, None in the start menu
+        self.connectivity: dict[str, str | None] = {}  # IP -> None if logging in worked, else why. From the last check.
 
     def run(self) -> None:
         """Show the start menu until the user exits.
@@ -95,11 +96,16 @@ class Menu:
         self.project_menu()
 
     def project_menu(self) -> None:
-        """Show the menu of the open project until the user closes it."""
+        """Check connectivity, then show the menu of the open project until the user closes it."""
+        try:
+            self.connectivity = self.project.check_connectivity(self.confirm_host_key)
+        except (ValueError, OSError) as error:  # e.g. hosts.enc locked while storing a key: the project stays open
+            print(f"Error: {error}", file=sys.stderr)
         while self.project is not None:
             print()
             print(f"Project: {self.project.config.name} ({len(self.project.hosts)} hosts)")
-            print("  1. Show hosts")
+            connected = sum(reason is None for reason in self.connectivity.values())  # True counts as 1
+            print(f"  1. Show hosts ({connected} connected, {len(self.connectivity) - connected} not)")
             print("  2. Add host")
             print("  3. Remove host")
             print("  4. Show log")
@@ -277,6 +283,7 @@ class Menu:
         host = Host(ip, username, password, enable_password=enable_password)
         self.project.add_host(host)
         print(f"Added host {host.ip}")
+        self.connectivity = self.project.check_connectivity(self.confirm_host_key)
 
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
@@ -305,6 +312,7 @@ class Menu:
             return
         self.project.remove_host(host.ip)
         print(f"Removed host {host.ip}")
+        self.connectivity.pop(host.ip, None)  # so it isn't counted any more
 
     def load_project_menu(self) -> None:
         """Ask for a project's folder, load it, deal with its issues, and open its project menu.
