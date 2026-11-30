@@ -46,6 +46,41 @@ def read_advisory(path: Path) -> Advisory:
 
         # Every product in the tree: product ID -> (product family, version), e.g.
         # "CSAFPID-225856" -> ("Cisco IOS XE Software", "16.9.1")
+        #
+        # What data["product_tree"] looks like (shortened from tests/samples/csaf/, the real files are the same
+        # shape with many more versions):
+        #
+        # "product_tree": {
+        #   "branches": [                                         <- the list the loop starts from
+        #     {"category": "vendor", "name": "Cisco",
+        #      "branches": [
+        #        {"category": "product_family", "name": "IOS",                     <- a family
+        #         "branches": [
+        #           {"category": "product_version", "name": "12.2CY",
+        #            "branches": [
+        #              {"category": "service_pack", "name": "12.2(33)CY",
+        #               "product": {"name": "12.2(33)CY", "product_id": "CSAFPID-204827"}},   <- a product
+        #              {"category": "service_pack", "name": "12.2(33)CY1",
+        #               "product": {"name": "12.2(33)CY1", "product_id": "CSAFPID-209004"}}
+        #            ]}
+        #         ]},
+        #        {"category": "product_family", "name": "Cisco IOS XE Software",   <- another family
+        #         "branches": [
+        #           {"category": "product_version", "name": "3.5E",
+        #            "branches": [
+        #              {"category": "service_pack", "name": "3.5.0E",
+        #               "product": {"name": "3.5.0E", "product_id": "CSAFPID-197145"}}
+        #            ]}
+        #         ]}
+        #      ]}
+        #   ]
+        # }
+        #
+        # The products wanted above come out as:
+        #   "CSAFPID-204827" -> ("IOS", "12.2(33)CY")
+        #   "CSAFPID-209004" -> ("IOS", "12.2(33)CY1")
+        #   "CSAFPID-197145" -> ("Cisco IOS XE Software", "3.5.0E")
+        #
         # The tree is nested (vendor -> family -> version -> service pack), so keep a list of
         # (branch, the family it is in) still to look at, and work through it until it is empty.
         products: dict[str, tuple[str, str]] = {}
