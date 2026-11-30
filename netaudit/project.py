@@ -6,11 +6,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from datetime import datetime
 
-from netaudit.connection import ConfirmHostKey, ConnectFailed, Connection
+from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Connection
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
 
 
 # The folders every project has. Create makes them, load warns about missing ones.
@@ -222,6 +222,34 @@ class Project:
                 results[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
         return results
+
+    def run_static_scan(self, hosts: list[Host]) -> StaticScan:
+        """Collect from each host, save the scan with add_scan, and return it.
+
+        Never asks about host keys (no confirm function): run check_connectivity first, which stores them.
+        A host that can't be connected to goes in scan.errors. A failed command is stored in outputs by
+        collect and stops that host. Both get a WARNING in the log, and the scan goes on to the next host."""
+        scan = StaticScan()
+        for host in hosts:
+            try:
+                with Connection(
+                    host,
+                    self.config.ssh_port,
+                    self.config.ssh_timeout,
+                    self.config.accept_unknown_host_keys,
+                    None,  # nobody is asked during a scan
+                ) as connection:
+                    scan.collect(connection)
+            except ConnectFailed as error:  # only from __enter__: the block never ran
+                scan.errors[host.ip] = str(error)
+                self.log.write(LogEntry(str(error), LogCategory.SCAN, LogLevel.WARNING), self.enc_handler)
+            except CommandFailed as error:  # only from collect: already stored in outputs
+                self.log.write(
+                    LogEntry(f"Stopped collecting from {host.ip}: {error}", LogCategory.SCAN, LogLevel.WARNING),
+                    self.enc_handler,
+                )
+        self.add_scan(scan)
+        return scan
 
     def load_scans(self) -> None:
         """Load the scans (encrypted JSON files) from the scans directory in the project directory.

@@ -12,6 +12,7 @@ import paramiko
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from netmiko.exceptions import ReadTimeout
 
 from conftest import PROJECT_PASSWORD
 from netaudit import connection as connection_module
@@ -20,7 +21,7 @@ from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
 from netaudit.log import LogCategory, LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import COMMAND_FAILED, SCAN_TYPES, Scan, StaticScan
 
 
 # Every test in this file creates projects with tiny Argon2 settings (see conftest.py).
@@ -835,6 +836,7 @@ class FakeDevices:
 
     failing: set[str] = set()  # IPs whose login fails
     keys: dict[str, str] = {}  # IP -> the key text that device sends
+    failing_commands: set[str] = set()  # IPs where every command times out
 
     def __init__(self, host_key_policy: Any, **netmiko_args: Any) -> None:
         """Offer the device's key to the policy, then fail or succeed."""
@@ -845,6 +847,13 @@ class FakeDevices:
             host_key_policy.missing_host_key(paramiko.SSHClient(), ip, key)
         if ip in self.failing:
             raise OSError("Socket is closed")
+        self.ip = ip
+
+    def send_command(self, command: str) -> str:
+        """Answer with made-up output, or time out on a device in failing_commands."""
+        if self.ip in self.failing_commands:
+            raise ReadTimeout("Pattern not detected")
+        return f"output of {command} on {self.ip}"
 
     def disconnect(self) -> None:
         """Nothing to close."""
@@ -855,6 +864,7 @@ def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
     """Make Connection log in to FakeDevices instead of the network. Each test starts with none failing."""
     monkeypatch.setattr(FakeDevices, "failing", set())
     monkeypatch.setattr(FakeDevices, "keys", {})
+    monkeypatch.setattr(FakeDevices, "failing_commands", set())
     monkeypatch.setattr(connection_module, "NetauditSSH", FakeDevices)
     return FakeDevices
 
@@ -910,3 +920,58 @@ def test_check_connectivity_doesnt_store_a_key_when_the_login_fails(
 def test_check_connectivity_with_no_hosts_returns_an_empty_dict(created: Project, fake_devices: Any) -> None:
     """Nothing to check, nothing in the result."""
     assert created.check_connectivity(None) == {}
+
+
+def test_run_static_scan_collects_from_every_host_and_saves_it(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """Each host's output is in the scan, the scan is saved and kept, and its summary is logged."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    scan = created.run_static_scan([host, second])
+    assert scan.outputs == {
+        "192.0.2.11": {"show version": "output of show version on 192.0.2.11"},
+        "192.0.2.12": {"show version": "output of show version on 192.0.2.12"},
+    }
+    assert scan.errors == {}
+    assert created.scans == [scan]
+    assert scan.path is not None and scan.path.is_file()
+    assert created.log.entries[-1].message.startswith("StaticScan: 2 hosts, 0 could not connect, 0 commands failed")
+
+
+def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The failed host goes in errors with a WARNING, and the next host is still scanned."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    fake_devices.failing = {"192.0.2.11"}
+    scan = created.run_static_scan([host, second])
+    assert scan.errors == {"192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed"}
+    assert list(scan.outputs) == ["192.0.2.12"]
+    warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
+    assert [entry.message for entry in warnings] == ["Could not connect to 192.0.2.11: Socket is closed"]
+    assert warnings[0].category == LogCategory.SCAN
+
+
+def test_run_static_scan_keeps_a_failed_command_in_outputs(created: Project, host: Host, fake_devices: Any) -> None:
+    """A command that times out is stored with COMMAND_FAILED, gets a WARNING, and isn't a connection error."""
+    created.add_host(host)
+    fake_devices.failing_commands = {"192.0.2.11"}
+    scan = created.run_static_scan([host])
+    assert scan.outputs["192.0.2.11"]["show version"].startswith(COMMAND_FAILED)
+    assert scan.errors == {}
+    warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].message.startswith("Stopped collecting from 192.0.2.11:")
+
+
+def test_run_static_scan_never_asks_about_host_keys(created: Project, host: Host, fake_devices: Any) -> None:
+    """A device whose key isn't stored is refused, not asked about: that is check_connectivity's job."""
+    created.add_host(host)
+    fake_devices.keys = {"192.0.2.11": new_key_text()}
+    scan = created.run_static_scan([host])
+    assert "192.0.2.11" in scan.errors
+    assert host.ssh_host_public_key is None
