@@ -117,7 +117,8 @@ Update this section in the commit of every step.
   by me), the message says when the image was compiled. Limits are UPTIME_*_DAYS constants in rules.py. (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
-- Next: F5b, run_static_scan calls check(), the summary counts findings, the menu prints them after a scan.
+- Next: V2, read_advisory in advisories.py (my file with SHARED_FOLDER and ADVISORIES_FOLDER is started).
+  Also still open: F5b, run_static_scan calls check(), the summary counts findings.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -165,8 +166,13 @@ Update this section in the commit of every step.
   Stored in a shared folder, not in a project (public data, same for every project, not encrypted):
   `Path.home() / ".netaudit" / "advisories"`: raw csaf/ files (to rebuild the index), changes.csv, index.json
   (version -> advisories). Code in `netaudit/advisories.py`, not in Project.
-  [ ] V1: verify the format with one real IOS XE advisory saved as a test sample (product_status, classic IOS
-      versions, whether .asc signatures exist next to the files).
+  [x] V1: verified with real files, samples in tests/samples/csaf/ (IOS XE in full, classic IOS trimmed, README).
+      Verified: document.tracking.id, document.title; product_tree vendor -> product_family -> product_version ->
+      service_pack whose product has name ("16.9.1") and product_id; vulnerabilities[].cve, scores[].cvss_v3
+      (baseScore, baseSeverity), product_status.known_affected = product IDs (only that status appears).
+      Every affected ID maps to a version name in the tree. Family names differ: "Cisco IOS XE Software" and
+      plain "IOS" for classic IOS: don't hard-code one name. 2898 advisories in index.txt. Each file has a .asc
+      (PGP signature) and a .sha512 next to it (no .sha256). The two samples are also in the global folder.
   [ ] V2: read_advisory: one CSAF file -> advisory info + affected versions.
   [ ] V3: build_index(folder) -> index.json.
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
