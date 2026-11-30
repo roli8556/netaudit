@@ -1124,3 +1124,35 @@ def test_static_scan_menu_without_connected_hosts_scans_nothing(
     two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
     two_hosts.static_scan_menu()
     assert "No connected hosts to scan." in capsys.readouterr().out
+
+
+def test_scan_menu_runs_a_static_scan_then_goes_back(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Choice 1 runs the static scan, the scan menu comes back, and q returns."""
+    calls: list[str] = []
+    monkeypatch.setattr(Menu, "static_scan_menu", lambda menu: calls.append("static"))
+    fake_input(monkeypatch, ["1", "q"])
+    two_hosts.scan_menu()
+    assert calls == ["static"]
+    assert capsys.readouterr().out.count("Static scan") == 2
+
+
+def test_scan_menu_refuses_other_choices(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Only the listed choices work."""
+    fake_input(monkeypatch, ["2", "q"])
+    two_hosts.scan_menu()
+    assert "Please type 1 or q." in capsys.readouterr().err
+
+
+def test_project_menu_opens_the_scan_menu(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Choice 5 opens the scan menu, and q there goes back to the project menu."""
+    fake_input(monkeypatch, ["5", "q", "q"])
+    two_hosts.project_menu()
+    out = capsys.readouterr().out
+    assert "1. Static scan" in out
+    assert out.count("Project: office") == 2

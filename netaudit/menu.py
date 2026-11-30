@@ -109,7 +109,7 @@ class Menu:
             print("  2. Add host")
             print("  3. Remove host")
             print("  4. Show log")
-            print("  5. Static scan")
+            print("  5. Scan")
             print("  q. Close project")
             choice = self.ask("Choose: ")
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
@@ -123,7 +123,7 @@ class Menu:
                 elif choice == "4":
                     self.show_log_menu()
                 elif choice == "5":
-                    self.static_scan_menu()
+                    self.scan_menu()
                 elif choice.lower() == "q":
                     self.project = None
                 else:
@@ -153,6 +153,23 @@ class Menu:
             else:
                 connected = make_printable(self.project.connectivity[host.ip])  # the reason can hold device text
             print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{connected}")
+
+    def scan_menu(self) -> None:
+        """Show the scan menu, where the user picks a type of scan, until the user goes back.
+
+        An error from a scan goes up to project_menu, which shows it (back in the project menu)."""
+        while True:
+            print()
+            print("Scan")
+            print("  1. Static scan")
+            print("  q. Back")
+            choice = self.ask("Choose: ")
+            if choice == "1":
+                self.static_scan_menu()
+            elif choice.lower() == "q":
+                return
+            else:
+                print("Please type 1 or q.", file=sys.stderr)
 
     def static_scan_menu(self) -> None:
         """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
