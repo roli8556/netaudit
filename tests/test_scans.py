@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from netaudit.enc_handler import EncHandler
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
 
 
 @dataclass
@@ -105,3 +105,31 @@ def test_scan_with_a_path_can_be_written(tmp_path: Path, enc_handler: EncHandler
     """A scan that knows its path can still be written."""
     scan = Scan(path=tmp_path / "earlier.scan.enc")
     assert scan.write(tmp_path, enc_handler).is_file()
+
+
+def test_static_scan_is_a_known_type() -> None:
+    """A StaticScan can be loaded."""
+    assert SCAN_TYPES["StaticScan"] is StaticScan
+
+
+def test_new_static_scan_has_no_outputs_or_errors() -> None:
+    """Nothing is collected yet, and each scan gets its own empty dicts (default_factory)."""
+    first, second = StaticScan(), StaticScan()
+    assert first.outputs == {} and first.errors == {}
+    assert first.outputs is not second.outputs
+
+
+def test_write_static_scan_saves_outputs_and_errors(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """The nested dicts are written as they are."""
+    scan = StaticScan(
+        performed_at=datetime(2026, 1, 2, 3, 4, 5),
+        outputs={"192.0.2.11": {"show version": "Cisco IOS Software"}},
+        errors={"192.0.2.12": "Timed out"},
+    )
+    path = scan.write(tmp_path, enc_handler)
+    assert json.loads(enc_handler.decrypt(path.read_bytes())) == {
+        "type": "StaticScan",
+        "performed_at": "2026-01-02T03:04:05",
+        "outputs": {"192.0.2.11": {"show version": "Cisco IOS Software"}},
+        "errors": {"192.0.2.12": "Timed out"},
+    }

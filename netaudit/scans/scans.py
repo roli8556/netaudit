@@ -33,7 +33,19 @@ class Scan:
         return path
 
 
+@dataclass(kw_only=True)
+class StaticScan(Scan):
+    """A scan of saved device data: show output and configs collected from the hosts, checked afterwards.
+
+    One scan covers many hosts. A host that fails doesn't fail the scan: its error is kept in errors."""
+    # Host IP -> command -> the device's raw output, e.g. {"192.0.2.11": {"show version": "Cisco IOS ..."}}
+    outputs: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Host IP -> why collecting from it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
+    errors: dict[str, str] = field(default_factory=dict)
+
+
 # All scan types that can be loaded. Every new scan class needs a line here.
 SCAN_TYPES: dict[str, type[Scan]] = {
     "Scan": Scan,
+    "StaticScan": StaticScan,
 }

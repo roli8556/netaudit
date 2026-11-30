@@ -14,7 +14,7 @@ from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
 from netaudit.log import LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
 
 
 # Every test in this file creates projects with tiny Argon2 settings (see conftest.py).
@@ -367,6 +367,18 @@ def test_scan_file_cannot_call_other_functions(
     with pytest.raises(ValueError):
         created.load_scans()
     assert calls == []
+
+
+def test_load_scans_restores_a_static_scan(created: Project) -> None:
+    """A StaticScan comes back as a StaticScan with the same outputs and errors."""
+    outputs = {"192.0.2.11": {"show version": "Cisco IOS Software"}}
+    errors = {"192.0.2.12": "Timed out"}
+    StaticScan(outputs=outputs, errors=errors).write(created.path / "scans", created.enc_handler)
+    created.load_scans()
+    loaded = created.scans[0]
+    assert isinstance(loaded, StaticScan)
+    assert loaded.outputs == outputs
+    assert loaded.errors == errors
 
 
 def test_load_scans_twice_does_not_duplicate(created: Project) -> None:
