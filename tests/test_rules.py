@@ -6,7 +6,7 @@ import pytest
 
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowVersion
-from netaudit.rules import check_config_register, run_rules
+from netaudit.rules import check_config_register, check_uptime, run_rules
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -83,3 +83,46 @@ def test_config_register_change_to_a_normal_value_is_no_finding() -> None:
     """A pending change to 0x2102 isn't a problem."""
     facts = ParseShowVersion("Configuration register is 0x0 (will be 0x2102 at next reload)")
     assert check_config_register("192.0.2.11", facts) == []
+
+
+def uptime_facts(days: int, compiled_line: str = "") -> ParseShowVersion:
+    """Facts for a device that has been up this many days, from a short piece of show version."""
+    return ParseShowVersion(f"{compiled_line}SW uptime is {days} days, 3 hours\n")
+
+
+@pytest.mark.parametrize(
+    "days, severity",
+    [(183, Severity.LOW), (365, Severity.LOW), (366, Severity.MEDIUM), (730, Severity.MEDIUM), (731, Severity.HIGH)],
+)
+def test_long_uptime_is_a_finding_by_how_long(days: int, severity: Severity) -> None:
+    """Longer than 6 months is LOW, longer than 1 year MEDIUM, longer than 2 years HIGH."""
+    findings = check_uptime("192.0.2.11", uptime_facts(days))
+    assert len(findings) == 1
+    assert findings[0].rule == "uptime"
+    assert findings[0].severity is severity
+    assert f"up for {days} days" in findings[0].problem
+    assert findings[0].origin_command == "show version"
+
+
+@pytest.mark.parametrize("days", [0, 100, 182])
+def test_short_uptime_is_no_finding(days: int) -> None:
+    """Up to 6 months is fine."""
+    assert check_uptime("192.0.2.11", uptime_facts(days)) == []
+
+
+def test_uptime_finding_says_when_the_image_was_compiled() -> None:
+    """The compile date is in the message, or "unknown" without it."""
+    with_date = uptime_facts(400, "Compiled Thu 30-Jan-14 02:04 by prod_rel_team\n")
+    assert "compiled 2014-01-30" in check_uptime("192.0.2.11", with_date)[0].problem
+    assert "compiled unknown" in check_uptime("192.0.2.11", uptime_facts(400))[0].problem
+
+
+def test_unknown_uptime_is_no_finding() -> None:
+    """No uptime line, no finding."""
+    assert check_uptime("192.0.2.11", ParseShowVersion("")) == []
+
+
+def test_run_rules_runs_the_uptime_rule_too() -> None:
+    """A long-running device gets an uptime finding from run_rules."""
+    findings = run_rules("192.0.2.11", {"show version": "SW uptime is 3 years, 1 week\n"})
+    assert [finding.rule for finding in findings] == ["uptime"]

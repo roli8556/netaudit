@@ -5,6 +5,11 @@ A rule never connects, parses or prints. An empty list means the rule found noth
 from netaudit.findings import Finding, Severity
 from netaudit.parsers import ParseShowVersion
 
+# Uptime limits for check_uptime, in days. Cisco releases updates about twice a year.
+UPTIME_LOW_DAYS = 182  # about 6 months
+UPTIME_MEDIUM_DAYS = 365  # 1 year
+UPTIME_HIGH_DAYS = 2 * 365  # 2 years
+
 
 def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
     """Config register 0x2142 means the device ignores its startup config at boot (password recovery mode).
@@ -33,6 +38,38 @@ def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding
     return findings
 
 
+def check_uptime(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
+    """A device that hasn't reloaded in a long time hasn't had a software update in that time either.
+
+    Takes output from show version command. Longer than 6 months is LOW, 1 year MEDIUM, 2 years HIGH.
+    An unknown uptime gives no finding."""
+    if facts.uptime is None:
+        return []
+    days = facts.uptime.days  # whole days in the timedelta
+    # From the highest limit down: the first that is passed decides the severity
+    if days > UPTIME_HIGH_DAYS:
+        severity = Severity.HIGH
+    elif days > UPTIME_MEDIUM_DAYS:
+        severity = Severity.MEDIUM
+    elif days > UPTIME_LOW_DAYS:
+        severity = Severity.LOW
+    else:
+        return []
+    compiled = f"{facts.compiled:%Y-%m-%d}" if facts.compiled is not None else "unknown"
+    return [
+        Finding(
+            rule="uptime",
+            host_ip=host_ip,
+            severity=severity,
+            problem=f"The device has been up for {days} days: it has had no software update in that time, "
+            f"and Cisco releases updates about twice a year. Its IOS image was compiled {compiled}.",
+            fix="Check Cisco's security advisories for this IOS version, upgrade to a current release in a "
+            "maintenance window, and reload.",
+            origin_command="show version",
+        )
+    ]
+
+
 def run_rules(host_ip: str, outputs: dict[str, str]) -> list[Finding]:
     """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
     Runs all the rule check functions
@@ -41,4 +78,5 @@ def run_rules(host_ip: str, outputs: dict[str, str]) -> list[Finding]:
     if "show version" in outputs: # All rules that need show version.
         facts = ParseShowVersion(outputs["show version"])
         findings.extend(check_config_register(host_ip, facts))
+        findings.extend(check_uptime(host_ip, facts))
     return findings

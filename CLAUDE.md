@@ -81,7 +81,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 595 passed.
+  Expected: 606 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -111,7 +111,9 @@ Update this section in the commit of every step.
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
   F4, `netaudit/rules.py`: check_config_register: one HIGH finding when the register is 0x2142 now OR will be
-  at the next reload (one if, one finding, decided by me) (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
+  at the next reload (one if, one finding, decided by me).
+  check_uptime: up longer than 6 months LOW, 1 year MEDIUM, 2 years HIGH (Cisco updates about twice a year, decided
+  by me), the message says when the image was compiled. Limits are UPTIME_*_DAYS constants in rules.py. (`ParseShowVersion.next_config_register`, from "(will be 0x2142 at next reload)").
   F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
   outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
 - Next: F5b, run_static_scan calls check(), the summary counts findings, the menu prints them after a scan.
