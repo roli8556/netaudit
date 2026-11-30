@@ -197,13 +197,15 @@ class Project:
             self.enc_handler,
         )
 
-    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> list[Host]:
-        """Log in to every host, one at a time, and close again. Return the hosts where logging in worked.
+    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> dict[str, str | None]:
+        """Log in to every host, one at a time, and close again.
+
+        Returns each host's IP with None if logging in worked, else why it failed.
 
         confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
         on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
         in the log with the reason."""
-        reachable = []
+        results: dict[str, str | None] = {}
         for host in self.hosts:
             try:
                 with Connection(
@@ -215,10 +217,11 @@ class Project:
                 ) as connection:  # logging in is the test
                     if connection.new_host_public_key is not None:
                         self.set_host_key(host.ip, connection.new_host_public_key)
-                reachable.append(host)
+                results[host.ip] = None
             except ConnectFailed as error:
+                results[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
-        return reachable
+        return results
 
     def load_scans(self) -> None:
         """Load the scans (encrypted JSON files) from the scans directory in the project directory.

@@ -90,8 +90,8 @@ Update this section in the commit of every step.
   S7c2, `Project.set_host_key(ip, key)`: stores a first-time key (never replaces one), saves hosts.enc, SECURITY log.
   S8a1, `ConnectFailed`: `__enter__` turns every connect failure (Netmiko's SSHException subclasses, ReadException,
   WriteException, ValueError, OSError) into it, with the first line of Netmiko's message.
-  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, returns the hosts
-  where logging in worked. WARNING with the reason per failed host. A trusted new key is stored with set_host_key.
+  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, returns
+  {ip: None if OK, else why}. WARNING with the reason per failed host. A trusted new key is stored with set_host_key.
 - Next: S8b, the menu. Later, its own step: tell a refused host key apart (idea B, not decided).
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
@@ -132,8 +132,9 @@ Update this section in the commit of every step.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
-      A trusted new key -> set_host_key. A failure -> WARNING in the log. Returns the reachable hosts
-      (no field on Project, decided by me: the menu keeps the list; reasons are only in the log).
+      A trusted new key -> set_host_key. A failure -> WARNING in the log. Returns {ip: None if OK, else why}
+      (no field on Project, decided by me: the menu keeps the dict and shows the reasons in show hosts).
+      Keyed by IP: a Host (normal dataclass) is unhashable, so it can't be a dict key.
   [ ] S8b: Menu: run it on load and after add host, "Show hosts (2 connected, 1 not)", status per host in show hosts,
       the confirm function (fingerprint, yes/no). First real test against SW1.
   [ ] S8c: Menu "Static scan" over the hosts that were OK. Still records errors and failed commands.
