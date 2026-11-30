@@ -174,7 +174,7 @@ Update this section in the commit of every step.
       plain "IOS" for classic IOS: don't hard-code one name. 2898 advisories in index.txt. Each file has a .asc
       (PGP signature) and a .sha512 next to it (no .sha256). The two samples are also in the global folder.
   [x] V2: `read_advisory(path) -> Advisory` (dataclass: id, title, url, cves, cvss = highest base score,
-      severity, affected = family -> versions). collect_products walks the tree (calls itself). A file it
+      severity, affected = family -> versions). The tree is walked inside read_advisory with a to-visit list (no helper function, decided by me). A file it
       can't read is a ValueError naming it, so V3 can skip just that file. Reads ONE file: V3 loops over all.
   [ ] V3: build_index(folder) -> index.json.
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).

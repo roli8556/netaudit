@@ -46,8 +46,21 @@ def read_advisory(path: Path) -> Advisory:
 
         # Every product in the tree: product ID -> (product family, version), e.g.
         # "CSAFPID-225856" -> ("Cisco IOS XE Software", "16.9.1")
+        # The tree is nested (vendor -> family -> version -> service pack), so keep a list of
+        # (branch, the family it is in) still to look at, and work through it until it is empty.
         products: dict[str, tuple[str, str]] = {}
-        collect_products(data["product_tree"]["branches"], "", products)
+        to_visit = [(branch, "") for branch in data["product_tree"]["branches"]]
+        while to_visit:
+            branch, family = to_visit.pop()  # take one off the end of the list
+            if branch["category"] == "product_family":
+                family = branch["name"]  # e.g. "Cisco IOS XE Software", or "IOS"
+            if "product" in branch:
+                version = branch["product"]["name"]
+                if not isinstance(version, str):
+                    raise ValueError(f"a product's version is not text: {version!r}")
+                products[branch["product"]["product_id"]] = (family, version)
+            for child in branch.get("branches", []):
+                to_visit.append((child, family))  # look at it later, inside this family
 
         cves = []
         cvss = None
@@ -71,21 +84,3 @@ def read_advisory(path: Path) -> Advisory:
     return Advisory(
         id=advisory_id, title=title, url=url, cves=cves, cvss=cvss, severity=severity, affected=affected
     )
-
-
-def collect_products(branches: list, family: str, products: dict[str, tuple[str, str]]) -> None:
-    """Walk a CSAF product tree and put every product in products: product ID -> (family, version name).
-
-    The tree is nested (vendor -> family -> version -> service pack), so this calls itself for each
-    branch's own branches, carrying the family it is inside of down with it."""
-    for branch in branches:
-        # A family branch starts a new family for everything under it, e.g. "Cisco IOS XE Software" or "IOS".
-        # Its own variable: the next branch in this list must not get this one's family.
-        branch_family = branch["name"] if branch["category"] == "product_family" else family
-        if "product" in branch:
-            version = branch["product"]["name"]
-            if not isinstance(version, str):
-                raise ValueError(f"a product's version is not text: {version!r}")
-            products[branch["product"]["product_id"]] = (branch_family, version)
-        if "branches" in branch:
-            collect_products(branch["branches"], branch_family, products)
