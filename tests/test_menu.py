@@ -949,3 +949,30 @@ def test_choose_from_enum_asks_again(monkeypatch: pytest.MonkeyPatch, capsys: py
     fake_input(monkeypatch, ["0", "6", "abc", "²", "-1", "5"])
     assert Menu().choose_from_enum("Category", LogCategory) == LogCategory.MISC
     assert capsys.readouterr().err.count("Please type a number from 1 to 5, or press Enter.") == 5
+
+
+def test_confirm_host_key_shows_the_ip_and_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The user sees which device and which key they are asked to trust."""
+    fake_input(monkeypatch, ["n"])
+    Menu().confirm_host_key("192.0.2.11", "SHA256:abc123")
+    out = capsys.readouterr().out
+    assert "192.0.2.11" in out
+    assert "SHA256:abc123" in out
+
+
+@pytest.mark.parametrize("answer, trusted", [("y", True), ("Y", True), (" y ", True), ("n", False), ("", False)])
+def test_confirm_host_key_trusts_only_y(monkeypatch: pytest.MonkeyPatch, answer: str, trusted: bool) -> None:
+    """y trusts, Enter and n don't."""
+    fake_input(monkeypatch, [answer])
+    assert Menu().confirm_host_key("192.0.2.11", "SHA256:abc123") is trusted
+
+
+def test_confirm_host_key_asks_again_after_a_wrong_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wrong answer doesn't raise: it runs inside the SSH connect, so it asks again."""
+    fake_input(monkeypatch, ["yes", "y"])
+    assert Menu().confirm_host_key("192.0.2.11", "SHA256:abc123") is True
+    assert "Please type y or n." in capsys.readouterr().err

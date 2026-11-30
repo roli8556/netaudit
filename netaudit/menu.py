@@ -348,6 +348,23 @@ class Menu:
                 return False
             print("Please type 1, 2 or q.", file=sys.stderr)
 
+    def confirm_host_key(self, ip: str, fingerprint: str) -> bool:
+        """Ask whether to trust a device seen for the first time. Return True only for y.
+
+        Passed to Connection as its ConfirmHostKey. It runs inside the SSH connect, so a wrong answer asks
+        again instead of raising: an error there would only show up as a confusing connection failure."""
+        print()
+        print(f"New device {ip}. Its host key fingerprint is:")
+        print(f"  {fingerprint}")
+        print("Only trust it if you are sure this is your device.")
+        while True:
+            answer = input("Trust it and store the key? [y/N]: ").strip().lower()
+            if answer in ("", "n"):
+                return False
+            if answer == "y":
+                return True
+            print("Please type y or n.", file=sys.stderr)
+
     def ask(self, prompt: str) -> str:
         """Ask until the user types something, and return it without spaces at the ends."""
         while True:
