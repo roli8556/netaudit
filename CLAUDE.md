@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 564 passed.
+  Expected: 568 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -104,7 +104,11 @@ Update this section in the commit of every step.
   S8c2, menu option 5 "Scan" opens `scan_menu` (types of scan; only 1. Static scan so far). Static scan runs
   on the hosts that were OK at the last check and prints the summary.
   TEMPORARY: `Menu.print_scan` prints every output and error after a static scan, for testing in the lab. Remove later.
-- Next: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
+  F1, `netaudit/findings.py`: Severity (INFO, LOW, MEDIUM, HIGH) and Finding (rule, host_ip, severity, problem,
+  fix, where), data only.
+- Next: F2, a sanitized `show version` sample from the lab in tests/samples/, then F3 parse_show_version,
+  F4 the first rule, F5 scan.findings filled in run_static_scan.
+- Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -140,6 +144,12 @@ Update this section in the commit of every step.
   [x] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
   [x] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`. `StaticScan.collect` runs all topics.
   [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
+- [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
+  [x] F1: Severity and Finding, data only.
+  [ ] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
+  [ ] F3: parse_show_version -> ShowVersion facts (hostname, IOS version, uptime, config register...).
+  [ ] F4: the first rule on ShowVersion -> list[Finding].
+  [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -202,6 +212,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
+- `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
 
@@ -278,6 +289,10 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `run` raises our own `CommandFailed` for sending/reading failures (decided by me), so callers catch one precise type
   and never import Netmiko. A device's own error text (`% Invalid input`) is normal output, for the parser to spot.
 - StaticScan stores raw output, so it can be parsed again later (Milestone 4) without connecting.
+  Parse on read, never store parsed data (decided by me).
+- collect -> parse -> rules (decided by me): a parser returns facts, never findings. A rule takes parsed facts and
+  returns list[Finding] (empty = all well). One Finding per problem, not one per command (a command can show many
+  problems, a problem can need several commands). Findings are stored with the scan.
 - StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
   each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).
   The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
