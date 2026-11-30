@@ -108,18 +108,14 @@ class Connection:
             # Netmiko sends the command, waits for the prompt and returns everything in between
             return self._session.send_command(command)
         except (ReadException, WriteException, OSError) as error:  # ReadTimeout is a ReadException
-            self._close_after_failure()
-            raise CommandFailed(f"{command!r} on {self.host.ip} failed: {error}") from error
-
-    def _close_after_failure(self) -> None:
-        """Close a session that can't be trusted any more. A dead socket may refuse even that: ignored."""
-        session = self._session
-        self._session = None  # first, so the session counts as closed even if disconnect fails
-        if session is not None:
+            # The session can't be trusted any more: close it
+            session = self._session
+            self._session = None  # first, so the session counts as closed even if disconnect fails
             try:
                 session.disconnect()
             except OSError:
-                pass  # already dead: nothing more to close
+                pass  # a dead socket can't be closed: nothing more to do
+            raise CommandFailed(f"{command!r} on {self.host.ip} failed: {error}") from error
 
 
 class HostKeyPolicy(paramiko.MissingHostKeyPolicy):
