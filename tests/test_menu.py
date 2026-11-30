@@ -27,12 +27,12 @@ class ConnectivityRecorder:
         self.failing: dict[str, str] = {}  # IP -> the reason that host fails
         self.error: Exception | None = None  # raised by the check instead of answering
 
-    def check(self, project: Project, confirm_host_key: object) -> dict[str, str | None]:
-        """Record the call, then answer like Project.check_connectivity."""
+    def check(self, project: Project, confirm_host_key: object) -> None:
+        """Record the call, then fill project.connectivity like Project.check_connectivity."""
         self.calls.append(confirm_host_key)
         if self.error is not None:
             raise self.error
-        return {host.ip: self.failing.get(host.ip) for host in project.hosts}
+        project.connectivity = {host.ip: self.failing.get(host.ip) for host in project.hosts}
 
 
 @pytest.fixture(autouse=True)
@@ -1053,15 +1053,7 @@ def test_add_host_checks_connectivity_again(
     menu.project = saved
     menu.add_host_menu()
     assert len(connectivity.calls) == 1
-    assert menu.connectivity == {"192.0.2.11": None, "192.0.2.20": None}
-
-
-def test_remove_host_takes_it_out_of_the_count(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
-    """A removed host isn't counted as connected or not."""
-    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
-    fake_input(monkeypatch, ["2", "y"])
-    two_hosts.remove_host_menu()
-    assert two_hosts.connectivity == {"192.0.2.11": None}
+    assert menu.project.connectivity == {"192.0.2.11": None, "192.0.2.20": None}
 
 
 def test_add_host_shows_why_the_new_host_could_not_connect(
@@ -1098,7 +1090,7 @@ def test_add_host_that_connects_shows_no_reason(
 def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
     """OK for a host that logged in, the reason for one that didn't, in the last column."""
     reason = "Could not connect to 192.0.2.12: Authentication to device failed."
-    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
+    two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
     two_hosts.show_hosts()
     lines = capsys.readouterr().out.splitlines()
     assert lines[2].endswith("OK")
@@ -1107,28 +1099,20 @@ def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixt
 
 def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
     """A reason can hold device text: a line break in it can't start a fake row."""
-    two_hosts.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
+    two_hosts.project.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
     two_hosts.show_hosts()
     out = capsys.readouterr().out
     assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
     assert "\nfake row" not in out  # no real line break before it
 
 
-def test_static_scan_menu_scans_only_the_hosts_that_connected(
+def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """Only hosts that were OK at the last check are scanned, and the summary is printed."""
-    scanned: list[list[str]] = []
-
-    def fake_scan(project: Project, hosts: list[Host]) -> StaticScan:
-        """Record which hosts were given, and return a scan with a known summary."""
-        scanned.append([host.ip for host in hosts])
-        return StaticScan(outputs={host.ip: {} for host in hosts})
-
-    monkeypatch.setattr(Project, "run_static_scan", fake_scan)
-    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
     two_hosts.static_scan_menu()
-    assert scanned == [["192.0.2.11"]]
     assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
 
 
@@ -1136,7 +1120,7 @@ def test_static_scan_menu_without_connected_hosts_scans_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
     """With nothing OK (or nothing checked), there is no scan."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project, hosts: pytest.fail("must not scan"))
-    two_hosts.connectivity = {"192.0.2.11": "timed out"}
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: pytest.fail("must not scan"))
+    two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
     two_hosts.static_scan_menu()
     assert "No connected hosts to scan." in capsys.readouterr().out

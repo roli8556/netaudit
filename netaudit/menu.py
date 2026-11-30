@@ -28,7 +28,6 @@ class Menu:
     def __init__(self) -> None:
         """Start with no project open."""
         self.project: Project | None = None  # the open project, None in the start menu
-        self.connectivity: dict[str, str | None] = {}  # IP -> None if logging in worked, else why. From the last check.
 
     def run(self) -> None:
         """Show the start menu until the user exits.
@@ -98,14 +97,15 @@ class Menu:
     def project_menu(self) -> None:
         """Check connectivity, then show the menu of the open project until the user closes it."""
         try:
-            self.connectivity = self.project.check_connectivity(self.confirm_host_key)
+            self.project.check_connectivity(self.confirm_host_key)
         except (ValueError, OSError) as error:  # e.g. hosts.enc locked while storing a key: the project stays open
             print(f"Error: {error}", file=sys.stderr)
         while self.project is not None:
             print()
             print(f"Project: {self.project.config.name} ({len(self.project.hosts)} hosts)")
-            connected = sum(reason is None for reason in self.connectivity.values())  # True counts as 1
-            print(f"  1. Show hosts ({connected} connected, {len(self.connectivity) - connected} not)")
+            connectivity = self.project.connectivity
+            connected = sum(reason is None for reason in connectivity.values())  # True counts as 1
+            print(f"  1. Show hosts ({connected} connected, {len(connectivity) - connected} not)")
             print("  2. Add host")
             print("  3. Remove host")
             print("  4. Show log")
@@ -146,27 +146,23 @@ class Menu:
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
             enable = "set" if host.enable_password is not None else "not set"
-            if host.ip not in self.connectivity:
+            if host.ip not in self.project.connectivity:
                 connected = "not checked"
-            elif self.connectivity[host.ip] is None:
+            elif self.project.connectivity[host.ip] is None:
                 connected = "OK"
             else:
-                connected = make_printable(self.connectivity[host.ip])  # the reason can hold device text
+                connected = make_printable(self.project.connectivity[host.ip])  # the reason can hold device text
             print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{connected}")
 
     def static_scan_menu(self) -> None:
         """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
 
         Raises OSError if the scan can't be saved (project_menu shows it)."""
-        # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
-        hosts = [
-            host for host in self.project.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None
-        ]
-        if not hosts:
+        if None not in self.project.connectivity.values():  # None = a host that logged in
             print()
             print("No connected hosts to scan.")
             return
-        scan = self.project.run_static_scan(hosts)
+        scan = self.project.run_static_scan()
         print(scan.summary())
 
     def show_log_menu(self) -> None:
@@ -307,8 +303,8 @@ class Menu:
         host = Host(ip, username, password, enable_password=enable_password)
         self.project.add_host(host)
         print(f"Added host {host.ip}")
-        self.connectivity = self.project.check_connectivity(self.confirm_host_key)
-        reason = self.connectivity.get(host.ip)  # None: logging in worked
+        self.project.check_connectivity(self.confirm_host_key)
+        reason = self.project.connectivity.get(host.ip)  # None: logging in worked
         if reason is not None:
             print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
@@ -339,7 +335,6 @@ class Menu:
             return
         self.project.remove_host(host.ip)
         print(f"Removed host {host.ip}")
-        self.connectivity.pop(host.ip, None)  # so it isn't counted any more
 
     def load_project_menu(self) -> None:
         """Ask for a project's folder, load it, deal with its issues, and open its project menu.

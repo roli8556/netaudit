@@ -101,6 +101,8 @@ class Project:
     scans: list[Scan] = field(default_factory=list)
     log: ProjectLog = field(init=False)  # made from path in __post_init__, not given by the caller
     issues: dict[ProjectIssue, list[str]] = field(default_factory=dict)  # found by load, cleared when fixed
+    # IP -> None if logging in worked, else why not. Filled by check_connectivity, in memory only, never saved.
+    connectivity: dict[str, str | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Attach the project's log. This doesn't touch the disk."""
@@ -168,6 +170,7 @@ class Project:
             self.hosts.insert(index, host)
             raise
         self.log.write(LogEntry(f"Removed host {ip}", LogCategory.HOST), self.enc_handler)
+        self.connectivity.pop(ip, None)  # a removed host isn't connected or not any more
         return host
 
     def set_host_key(self, ip: str, key: str) -> None:
@@ -197,15 +200,15 @@ class Project:
             self.enc_handler,
         )
 
-    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> dict[str, str | None]:
+    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> None:
         """Log in to every host, one at a time, and close again.
 
-        Returns each host's IP with None if logging in worked, else why it failed.
+        self.connectivity then holds each host's IP with None if logging in worked, else why it failed.
 
         confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
         on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
         in the log with the reason."""
-        results: dict[str, str | None] = {}
+        self.connectivity = {}  # start fresh: only the hosts there are now
         for host in self.hosts:
             try:
                 with Connection(
@@ -217,18 +220,19 @@ class Project:
                 ) as connection:  # logging in is the test
                     if connection.new_host_public_key is not None:
                         self.set_host_key(host.ip, connection.new_host_public_key)
-                results[host.ip] = None
+                self.connectivity[host.ip] = None
             except ConnectFailed as error:
-                results[host.ip] = str(error)
+                self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
-        return results
 
-    def run_static_scan(self, hosts: list[Host]) -> StaticScan:
-        """Collect from each host, save the scan with add_scan, and return it.
+    def run_static_scan(self) -> StaticScan:
+        """Collect from each host that logged in at the last check_connectivity, save the scan, and return it.
 
         Never asks about host keys (no confirm function): run check_connectivity first, which stores them.
         A host that can't be connected to goes in scan.errors. A failed command is stored in outputs by
         collect and stops that host. Both get a WARNING in the log, and the scan goes on to the next host."""
+        # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
+        hosts = [host for host in self.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None]
         scan = StaticScan()
         for host in hosts:
             try:

@@ -875,7 +875,8 @@ def test_check_connectivity_with_every_host_reachable(created: Project, host: Ho
     created.add_host(host)
     created.add_host(second)
     entries_before = len(created.log.entries)
-    assert created.check_connectivity(None) == {"192.0.2.11": None, "192.0.2.12": None}
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None, "192.0.2.12": None}
     assert len(created.log.entries) == entries_before
 
 
@@ -887,7 +888,8 @@ def test_check_connectivity_records_a_failed_host_and_goes_on(
     created.add_host(host)
     created.add_host(second)
     fake_devices.failing = {"192.0.2.11"}
-    assert created.check_connectivity(None) == {
+    created.check_connectivity(None)
+    assert created.connectivity == {
         "192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed",
         "192.0.2.12": None,
     }
@@ -901,7 +903,8 @@ def test_check_connectivity_stores_a_key_trusted_on_the_way(created: Project, ho
     created.add_host(host)
     key = new_key_text()
     fake_devices.keys = {"192.0.2.11": key}
-    assert created.check_connectivity(lambda ip, fingerprint: True) == {"192.0.2.11": None}
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity == {"192.0.2.11": None}
     assert host.ssh_host_public_key == key
     assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
 
@@ -913,13 +916,26 @@ def test_check_connectivity_doesnt_store_a_key_when_the_login_fails(
     created.add_host(host)
     fake_devices.keys = {"192.0.2.11": new_key_text()}
     fake_devices.failing = {"192.0.2.11"}
-    assert created.check_connectivity(lambda ip, fingerprint: True)["192.0.2.11"] is not None
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity["192.0.2.11"] is not None
     assert host.ssh_host_public_key is None
 
 
-def test_check_connectivity_with_no_hosts_returns_an_empty_dict(created: Project, fake_devices: Any) -> None:
-    """Nothing to check, nothing in the result."""
-    assert created.check_connectivity(None) == {}
+def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devices: Any) -> None:
+    """An IP from an earlier check that isn't a host any more is gone after the next check."""
+    created.add_host(host)
+    created.connectivity = {"192.0.2.99": None}
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) -> None:
+    """A removed host isn't counted as connected or not any more."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    created.remove_host("192.0.2.12")
+    assert created.connectivity == {"192.0.2.11": None}
 
 
 def test_run_static_scan_collects_from_every_host_and_saves_it(
@@ -929,7 +945,8 @@ def test_run_static_scan_collects_from_every_host_and_saves_it(
     second = Host("192.0.2.12", "auditor", "fake-login")
     created.add_host(host)
     created.add_host(second)
-    scan = created.run_static_scan([host, second])
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}
+    scan = created.run_static_scan()
     assert scan.outputs == {
         "192.0.2.11": {"show version": "output of show version on 192.0.2.11"},
         "192.0.2.12": {"show version": "output of show version on 192.0.2.12"},
@@ -947,8 +964,9 @@ def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
     second = Host("192.0.2.12", "auditor", "fake-login")
     created.add_host(host)
     created.add_host(second)
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}  # it was up at the check, down at the scan
     fake_devices.failing = {"192.0.2.11"}
-    scan = created.run_static_scan([host, second])
+    scan = created.run_static_scan()
     assert scan.errors == {"192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed"}
     assert list(scan.outputs) == ["192.0.2.12"]
     warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
@@ -959,8 +977,9 @@ def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
 def test_run_static_scan_keeps_a_failed_command_in_outputs(created: Project, host: Host, fake_devices: Any) -> None:
     """A command that times out is stored with COMMAND_FAILED, gets a WARNING, and isn't a connection error."""
     created.add_host(host)
+    created.connectivity = {"192.0.2.11": None}
     fake_devices.failing_commands = {"192.0.2.11"}
-    scan = created.run_static_scan([host])
+    scan = created.run_static_scan()
     assert scan.outputs["192.0.2.11"]["show version"].startswith(COMMAND_FAILED)
     assert scan.errors == {}
     warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
@@ -972,6 +991,18 @@ def test_run_static_scan_never_asks_about_host_keys(created: Project, host: Host
     """A device whose key isn't stored is refused, not asked about: that is check_connectivity's job."""
     created.add_host(host)
     fake_devices.keys = {"192.0.2.11": new_key_text()}
-    scan = created.run_static_scan([host])
+    created.connectivity = {"192.0.2.11": None}
+    scan = created.run_static_scan()
     assert "192.0.2.11" in scan.errors
     assert host.ssh_host_public_key is None
+
+
+def test_run_static_scan_scans_only_the_hosts_that_connected(created: Project, host: Host, fake_devices: Any) -> None:
+    """A host that failed the check, or was never checked, isn't scanned."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.add_host(Host("192.0.2.13", "auditor", "fake-login"))
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}  # .13 was never checked
+    scan = created.run_static_scan()
+    assert list(scan.outputs) == ["192.0.2.11"]
+    assert scan.errors == {}

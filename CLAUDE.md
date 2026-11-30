@@ -83,27 +83,26 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 558 passed.
+  Expected: 559 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
   S7c2, `Project.set_host_key(ip, key)`: stores a first-time key (never replaces one), saves hosts.enc, SECURITY log.
   S8a1, `ConnectFailed`: `__enter__` turns every connect failure (Netmiko's SSHException subclasses, ReadException,
   WriteException, ValueError, OSError) into it, with the first line of Netmiko's message.
-  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, returns
-  {ip: None if OK, else why}. WARNING with the reason per failed host. A trusted new key is stored with set_host_key.
+  S8a2, `Project.check_connectivity(confirm_host_key)`: logs in to every host and closes, fills
+  `project.connectivity` {ip: None if OK, else why}. WARNING with the reason per failed host. A trusted new key is stored with set_host_key.
   S8b1, `Menu.confirm_host_key(ip, fingerprint)`: the ConfirmHostKey the menu passes in. y = True, Enter/n = False,
   a wrong answer asks again (it runs inside the SSH connect, so it must not raise).
-  S8b2, `Menu.connectivity`: the check runs at the start of project_menu (create and load) and after add host,
-  the menu shows "Show hosts (2 connected, 1 not)", remove host drops its IP. Add host prints why the new host
+  S8b2: the check runs at the start of project_menu (create and load) and after add host,
+  the menu shows "Show hosts (2 connected, 1 not)", remove_host drops its IP. Add host prints why the new host
   couldn't log in (stderr), not only in the log. No "Checking..." line (decided by me).
   test_menu.py replaces Project.check_connectivity in every test (ConnectivityRecorder), so no test connects.
   S8b3, show hosts has a last column Connected: OK, the reason (made printable), or not checked.
-  S8c1, `Project.run_static_scan(hosts)`: collects from each host (no confirm function), ConnectFailed -> errors,
+  S8c1, `Project.run_static_scan()`: collects from each host OK in `connectivity` (no confirm function), ConnectFailed -> errors,
   CommandFailed -> already in outputs, both a WARNING (SCAN), then add_scan. Returns the scan.
   S8c2, menu option 5 "Static scan": scans the hosts that were OK at the last check, prints the summary.
 - Next: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
-  Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -142,8 +141,9 @@ Update this section in the commit of every step.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
-      A trusted new key -> set_host_key. A failure -> WARNING in the log. Returns {ip: None if OK, else why}
-      (no field on Project, decided by me: the menu keeps the dict and shows the reasons in show hosts).
+      A trusted new key -> set_host_key. A failure -> WARNING in the log. Result in `project.connectivity`,
+      {ip: None if OK, else why}, in memory only (moved from the menu to Project, decided by me: the project
+      knows which hosts are connected, so run_static_scan picks them itself).
       Keyed by IP: a Host (normal dataclass) is unhashable, so it can't be a dict key.
   [x] S8b1: `Menu.confirm_host_key`, the confirm function (fingerprint, yes/no).
   [x] S8b2: run the check at the start of project_menu and after add host, "Show hosts (2 connected, 1 not)".
