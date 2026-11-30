@@ -137,13 +137,19 @@ class Menu:
         if not self.project.hosts:
             print("No hosts yet.")
             return
-        print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}Enable password")
+        print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}Connected")
         for number, host in enumerate(self.project.hosts, start=1):
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
             enable = "set" if host.enable_password is not None else "not set"
-            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable}")
+            if host.ip not in self.connectivity:
+                connected = "not checked"
+            elif self.connectivity[host.ip] is None:
+                connected = "OK"
+            else:
+                connected = make_printable(self.connectivity[host.ip])  # the reason can hold device text
+            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{connected}")
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
@@ -332,6 +338,7 @@ class Menu:
         password = getpass("Project password: ")
         project = Project.load(path, password)
         print(f"Loaded project {project.config.name!r} ({len(project.hosts)} hosts)")
+        print(f" Testing connectivity to hosts, this may take a while...")
         if not self.missing_folders_menu(project):
             return  # the user chose to close the project
         self.project = project  # only now, so a failure above never leaves a half-opened project

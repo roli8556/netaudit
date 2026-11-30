@@ -363,9 +363,9 @@ def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], sa
     menu.show_hosts()
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
-    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password"]
-    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set"]
-    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set"]
+    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Connected"]
+    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set", "not", "checked"]
+    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set", "not", "checked"]
     for password in ["fake-login", "fake-enable"]:  # fake-login is also part of fake-login-2
         assert password not in captured.out + captured.err
 
@@ -1092,3 +1092,22 @@ def test_add_host_that_connects_shows_no_reason(
     menu.project = saved
     menu.add_host_menu()
     assert capsys.readouterr().err == ""
+
+
+def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """OK for a host that logged in, the reason for one that didn't, in the last column."""
+    reason = "Could not connect to 192.0.2.12: Authentication to device failed."
+    two_hosts.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
+    two_hosts.show_hosts()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].endswith("OK")
+    assert lines[3].endswith(reason)
+
+
+def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """A reason can hold device text: a line break in it can't start a fake row."""
+    two_hosts.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
+    two_hosts.show_hosts()
+    out = capsys.readouterr().out
+    assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
+    assert "\nfake row" not in out  # no real line break before it
