@@ -83,10 +83,11 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 497 passed.
+  Expected: 501 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S7a, `StaticScan` (data only): `outputs` (IP -> command -> raw output) and `errors` (IP -> why it failed).
-- Next: S7b, `scan.collect(connection)` runs `STATIC_COMMANDS` and stores the outputs under the host's IP.
+- Last finished step: S7b, `StaticScan.collect_device_info(connection)` runs `DEVICE_INFO_COMMANDS` through `_collect`,
+  which stores each output under the host's IP (adds, never replaces).
+- Next: S7c, `Project.add_scan(scan)` (write, add, log a summary) and `Project.set_host_key(ip, key)`.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -117,7 +118,7 @@ Update this section in the commit of every step.
 - [x] S6. `connection.run(command)`: only commands from `READ_COMMANDS` (a frozenset, exact match)
 - [ ] S7. The first static scan: show version of a host, log a summary, save a new host key
   [x] S7a: `StaticScan` with `outputs` and `errors`, in SCAN_TYPES.
-  [ ] S7b: `scan.collect(connection)` with `STATIC_COMMANDS` (a tuple, "show version" for now). Tested with a fake connection.
+  [x] S7b: `collect_device_info(connection)` with `DEVICE_INFO_COMMANDS` (a tuple, "show version" for now), through `_collect`.
   [ ] S7c: `Project.add_scan(scan)` (write, add, log a summary) and `Project.set_host_key(ip, key)`.
   [ ] S7d: Menu "Static scan" of one chosen host (all hosts in Milestone 3): asks about unknown keys, prints the output, catches SSH errors.
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
@@ -234,6 +235,9 @@ Order: A, C, D (structure), then B (encryption), then E.
   (monitors the network while it runs, Milestone 10, not written yet). One scan covers many hosts.
 - A host that fails doesn't fail the scan (decided by me): its error goes in `scan.errors` and a WARNING in the log.
 - StaticScan stores raw output, so it can be parsed again later (Milestone 4) without connecting.
+- StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
+  each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).
+  The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
 - SCAN_TYPES is a plain dict on purpose (easy to read). Each new scan class gets a line, key = class name.
 - A scan stores host IPs, never Host objects (they contain passwords).
 - `Project.create(path, config, password)` and `Project.load(path, password)` are classmethods that return a complete Project.

@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from netaudit.connection import READ_COMMANDS
 from netaudit.enc_handler import EncHandler
-from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
+from netaudit.host import Host
+from netaudit.scans.scans import DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
 
 
 @dataclass
@@ -133,3 +135,50 @@ def test_write_static_scan_saves_outputs_and_errors(tmp_path: Path, enc_handler:
         "outputs": {"192.0.2.11": {"show version": "Cisco IOS Software"}},
         "errors": {"192.0.2.12": "Timed out"},
     }
+
+
+class FakeConnection:
+    """Stands in for an open Connection: has a host and returns made-up output."""
+
+    def __init__(self, ip: str) -> None:
+        """Make a host with that IP and remember nothing sent yet."""
+        self.host = Host(ip, "auditor", "fake-login")
+        self.sent: list[str] = []
+
+    def run(self, command: str) -> str:
+        """Remember the command and return made-up output."""
+        self.sent.append(command)
+        return f"output of {command} on {self.host.ip}"
+
+
+def test_collect_device_info_stores_each_output_under_the_hosts_ip() -> None:
+    """Every device info command is run once and its output stored under that host."""
+    scan = StaticScan()
+    connection = FakeConnection("192.0.2.11")
+    scan.collect_device_info(connection)
+    assert connection.sent == list(DEVICE_INFO_COMMANDS)
+    assert scan.outputs == {
+        "192.0.2.11": {command: f"output of {command} on 192.0.2.11" for command in DEVICE_INFO_COMMANDS}
+    }
+
+
+def test_collecting_again_adds_to_the_hosts_outputs() -> None:
+    """Output already stored for a host is kept when more is collected."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show earlier": "kept"}})
+    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    assert scan.outputs["192.0.2.11"]["show earlier"] == "kept"
+    assert "show version" in scan.outputs["192.0.2.11"]
+
+
+def test_each_host_gets_its_own_outputs() -> None:
+    """Two hosts in one scan don't share or overwrite each other's output."""
+    scan = StaticScan()
+    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    scan.collect_device_info(FakeConnection("192.0.2.12"))
+    assert set(scan.outputs) == {"192.0.2.11", "192.0.2.12"}
+    assert scan.outputs["192.0.2.12"]["show version"] == "output of show version on 192.0.2.12"
+
+
+def test_every_device_info_command_is_an_allowed_read_command() -> None:
+    """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
+    assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
