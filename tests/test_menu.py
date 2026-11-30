@@ -1061,3 +1061,34 @@ def test_remove_host_takes_it_out_of_the_count(monkeypatch: pytest.MonkeyPatch, 
     fake_input(monkeypatch, ["2", "y"])
     two_hosts.remove_host_menu()
     assert two_hosts.connectivity == {"192.0.2.11": None}
+
+
+def test_add_host_shows_why_the_new_host_could_not_connect(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    saved: Project,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """A wrong password is shown right away, not only in the log. The host is still added."""
+    reason = "Could not connect to 192.0.2.20: Authentication to device failed."
+    connectivity.failing = {"192.0.2.20": reason}
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-wrong-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    captured = capsys.readouterr()
+    assert reason in captured.err
+    assert "Added host 192.0.2.20" in captured.out
+
+
+def test_add_host_that_connects_shows_no_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
+) -> None:
+    """Nothing is printed on stderr when the new host logs in."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-new-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    assert capsys.readouterr().err == ""

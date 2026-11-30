@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 548 passed.
+  Expected: 550 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -95,7 +95,8 @@ Update this section in the commit of every step.
   S8b1, `Menu.confirm_host_key(ip, fingerprint)`: the ConfirmHostKey the menu passes in. y = True, Enter/n = False,
   a wrong answer asks again (it runs inside the SSH connect, so it must not raise).
   S8b2, `Menu.connectivity`: the check runs at the start of project_menu (create and load) and after add host,
-  the menu shows "Show hosts (2 connected, 1 not)", remove host drops its IP. No "Checking..." line (decided by me).
+  the menu shows "Show hosts (2 connected, 1 not)", remove host drops its IP. Add host prints why the new host
+  couldn't log in (stderr), not only in the log. No "Checking..." line (decided by me).
   test_menu.py replaces Project.check_connectivity in every test (ConnectivityRecorder), so no test connects.
 - Next: try it against SW1 in the lab, then S8b3 (Connection column in show hosts). Later, its own step: tell a refused host key apart (idea B, not decided).
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).

@@ -284,6 +284,9 @@ class Menu:
         self.project.add_host(host)
         print(f"Added host {host.ip}")
         self.connectivity = self.project.check_connectivity(self.confirm_host_key)
+        reason = self.connectivity.get(host.ip)  # None: logging in worked
+        if reason is not None:
+            print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
