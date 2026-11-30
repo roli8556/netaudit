@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 574 passed.
+  Expected: 575 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -108,7 +108,8 @@ Update this section in the commit of every step.
   fix, where, origin_command), data only.
   F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
   IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
-  F3, `netaudit/parsers.py`: ShowVersion (hostname, version, image, uptime, config_register) and
+  F3, `netaudit/parsers.py`: ShowVersion (hostname, version, image, uptime, config_register,
+  last_reload_reason, compiled as a datetime) and
   `ShowVersion.parse(output)`, one regex per fact, None when not found, hostname checked with is_valid_hostname.
 - Next:
   F4 the first rule, F5 scan.findings filled in run_static_scan.
@@ -151,7 +152,9 @@ Update this section in the commit of every step.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
-  [x] F3: ShowVersion.parse -> ShowVersion facts (hostname, version, image, uptime, config register).
+  [x] F3: ShowVersion.parse -> ShowVersion facts (hostname, version, image, uptime, config register,
+      last reload reason, compile date). Rule idea (decided by me): config register 0x2142 = password recovery
+      mode, dangerous on a production device. The compile date shows how old the software is.
   [ ] F4: the first rule on ShowVersion -> list[Finding].
   [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
