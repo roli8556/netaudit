@@ -269,3 +269,45 @@ def test_static_scan_summary_counts_hosts_and_failures() -> None:
 def test_empty_static_scan_summary() -> None:
     """A scan that collected nothing says so."""
     assert StaticScan().summary() == "StaticScan: 0 hosts, 0 could not connect, 0 commands failed"
+
+
+def test_check_finds_the_problems_in_every_hosts_output() -> None:
+    """Each host's output is checked, and the findings name the host."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.12": {"show version": "Configuration register is 0x2102"},
+        }
+    )
+    scan.check()
+    assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [("192.0.2.11", "config-register")]
+
+
+def test_check_skips_a_failed_command() -> None:
+    """COMMAND_FAILED text is ours, not the device's: it is never parsed."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": f"{COMMAND_FAILED}Configuration register is 0x2142"}})
+    scan.check()
+    assert scan.findings == []
+
+
+def test_check_with_nothing_collected_finds_nothing() -> None:
+    """No outputs (nothing collected, or every host failed) means no findings, not an error."""
+    scan = StaticScan(errors={"192.0.2.11": "Timed out"})
+    scan.check()
+    assert scan.findings == []
+
+
+def test_check_twice_doesnt_double_the_findings() -> None:
+    """check replaces the findings, it doesn't add to them."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    scan.check()
+    scan.check()
+    assert len(scan.findings) == 1
+
+
+def test_write_leaves_the_findings_out(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """Findings are worked out again from the outputs, so the file only holds the raw output."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    scan.check()
+    path = scan.write(tmp_path, enc_handler)
+    assert "findings" not in json.loads(enc_handler.decrypt(path.read_bytes()))

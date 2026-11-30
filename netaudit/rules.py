@@ -8,7 +8,7 @@ from netaudit.parsers import ParseShowVersion
 
 def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
     """Config register 0x2142 means the device ignores its startup config at boot (password recovery mode).
-
+    Takes output from show version command.
     Returns one HIGH finding for 0x2142, else none. Other values (0x2102, 0x0 on IOL) are not a problem here."""
     if facts.config_register is None:
         return []  # unknown: not read from the output
@@ -26,3 +26,14 @@ def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding
             origin_command="show version",
         )
     ]
+
+
+def run_rules(host_ip: str, outputs: dict[str, str]) -> list[Finding]:
+    """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
+    Runs all the rule checks
+    outputs maps a command to the device's raw output; failed commands must already be left out."""
+    findings = []
+    if "show version" in outputs: # All rules that need show version.
+        facts = ParseShowVersion(outputs["show version"])
+        findings.extend(check_config_register(host_ip, facts))
+    return findings

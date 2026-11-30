@@ -81,7 +81,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 582 passed.
+  Expected: 590 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -110,7 +110,9 @@ Update this section in the commit of every step.
   last_reload_reason, compiled as a datetime), a plain class created from the raw output: `ParseShowVersion(output)`.
   One regex per fact, None when not found, hostname checked with is_valid_hostname.
   F4, `netaudit/rules.py`: check_config_register (0x2142 -> HIGH finding).
-- Next: F5, scan.findings filled in run_static_scan (parse, run rules), saved with the scan, shown after a scan.
+  F5a, `StaticScan.findings` and `check()` (skips failed commands, calls `run_rules` per host), `run_rules(host_ip,
+  outputs)` in rules.py, `Scan.write` leaves findings out. A new command = one block in run_rules.
+- Next: F5b, run_static_scan calls check(), the summary counts findings, the menu prints them after a scan.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -155,7 +157,8 @@ Update this section in the commit of every step.
       mode, dangerous on a production device. The compile date shows how old the software is.
   [x] F4: `rules.py`, `check_config_register(host_ip, facts)`: 0x2142 -> one HIGH finding, anything else or
       unknown (None) -> []. Rules are plain functions (decided by me).
-  [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
+  [x] F5a: StaticScan.findings and check(), run_rules, findings never written to the scan file.
+  [ ] F5b: run_static_scan calls check(), the menu prints the findings after a scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -304,7 +307,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   Parse on read, never store parsed data (decided by me).
 - collect -> parse -> rules (decided by me): a parser returns facts, never findings. A rule takes parsed facts and
   returns list[Finding] (empty = all well). One Finding per problem, not one per command (a command can show many
-  problems, a problem can need several commands). Findings are stored with the scan.
+  problems, a problem can need several commands). Findings are NOT saved (decided by me): only the raw output is,
+  and `StaticScan.check()` works the findings out again from it (`run_rules` in rules.py parses and runs the rules).
 - StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
   each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).
   The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
@@ -315,7 +319,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - The log is our own class, not the `logging` module (each line encrypted, reading it back in the menu).
   An entry has a category (PROJECT, HOST, SCAN, CHECK, MISC) and a level (INFO, WARNING, ERROR, SECURITY).
   SCAN = collecting data from devices, CHECK = checking it for problems.
-- Findings are not log entries: they are stored with the scan. The log only gets a summary line per scan.
+- Findings are not log entries: they belong to the scan (in memory, from check()). The log only gets a summary line per scan.
   Finding severity will be its own enum on the Finding class (Milestone 5).
 - ProjectLog keeps all entries in memory. `write(entry, enc_handler)` writes to the file first, then to the list.
   Create a LogEntry right before writing it, so its time is when it happened.

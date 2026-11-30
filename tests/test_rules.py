@@ -6,7 +6,7 @@ import pytest
 
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowVersion
-from netaudit.rules import check_config_register
+from netaudit.rules import check_config_register, run_rules
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -42,3 +42,21 @@ def test_the_lab_switch_has_no_config_register_finding() -> None:
     """The IOL sample (0x0) is fine."""
     facts = ParseShowVersion((SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8"))
     assert check_config_register("192.0.2.11", facts) == []
+
+
+def test_run_rules_parses_show_version_and_runs_its_rules() -> None:
+    """With show version in the outputs, its rules run and their findings come back."""
+    findings = run_rules("192.0.2.11", {"show version": "Configuration register is 0x2142"})
+    assert [finding.rule for finding in findings] == ["config-register"]
+    assert findings[0].host_ip == "192.0.2.11"
+
+
+def test_run_rules_without_show_version_finds_nothing() -> None:
+    """A rule only runs when the command it needs was collected."""
+    assert run_rules("192.0.2.11", {}) == []
+
+
+def test_run_rules_on_the_lab_switch_finds_nothing() -> None:
+    """The IOL sample has no problems the rules know about yet."""
+    output = (SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8")
+    assert run_rules("192.0.2.11", {"show version": output}) == []

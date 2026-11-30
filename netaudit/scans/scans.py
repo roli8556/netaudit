@@ -8,6 +8,8 @@ from pathlib import Path
 
 from netaudit.connection import CommandFailed, Connection
 from netaudit.enc_handler import EncHandler
+from netaudit.findings import Finding
+from netaudit.rules import run_rules
 
 COMMAND_FAILED = "Netaudit Command failed: "  # prefix for a command's output when it failed
 
@@ -24,6 +26,7 @@ class Scan:
         scan_type = type(self).__name__
         data = asdict(self)
         del data["path"]  # where the file is doesn't belong inside the file
+        data.pop("findings", None)  # worked out again from the outputs by check(), never saved
         data["type"] = scan_type
         data["performed_at"] = self.performed_at.isoformat()
         text = json.dumps(data, indent=4)
@@ -55,6 +58,8 @@ class StaticScan(Scan):
     # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
     # A command that fails after connecting is stored in outputs instead, starting with COMMAND_FAILED.
     errors: dict[str, str] = field(default_factory=dict)
+    # The problems the rules found, filled by check() from outputs. Not saved: check() works them out again.
+    findings: list[Finding] = field(default_factory=list)
 
     def summary(self) -> str:
         """The scan type, how many hosts it covered, and how many connections and commands failed."""
@@ -65,6 +70,18 @@ class StaticScan(Scan):
             for output in host_outputs.values()
         )
         return f"StaticScan: {hosts} hosts, {len(self.errors)} could not connect, {failed_commands} commands failed"
+
+    def check(self) -> None:
+        """Run every rule on every host's collected output. Replaces self.findings.
+
+        Nothing collected means nothing to check: findings stays empty."""
+        self.findings = []
+        for ip, host_outputs in self.outputs.items():
+            # A failed command's output is our COMMAND_FAILED text, not the device's: nothing to check there
+            usable = {
+                command: output for command, output in host_outputs.items() if not output.startswith(COMMAND_FAILED)
+            }
+            self.findings.extend(run_rules(ip, usable))
 
     def collect(self, connection: Connection) -> None:
         """Collect everything with all collect_* methods for one host, storing the outputs under the host's IP.
