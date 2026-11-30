@@ -12,7 +12,7 @@ from conftest import PROJECT_PASSWORD
 from netaudit import project as project_module
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
-from netaudit.log import LogLevel, ProjectLog
+from netaudit.log import LogCategory, LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
 from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
 
@@ -379,6 +379,30 @@ def test_load_scans_restores_a_static_scan(created: Project) -> None:
     assert isinstance(loaded, StaticScan)
     assert loaded.outputs == outputs
     assert loaded.errors == errors
+
+
+def test_add_scan_writes_keeps_and_logs_it(created: Project) -> None:
+    """An added scan is a file in scans/, in memory, in the log, and back after loading."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Cisco IOS Software"}})
+    path = created.add_scan(scan)
+    assert path.parent == created.path / "scans" and path.is_file()
+    assert created.scans == [scan]
+    last = created.log.entries[-1]
+    assert last.message == f"StaticScan: 1 hosts, 0 could not connect, 0 commands failed, saved as {path.name}"
+    assert last.category == LogCategory.SCAN
+    loaded = Project.load(created.path, PROJECT_PASSWORD).scans
+    assert len(loaded) == 1 and isinstance(loaded[0], StaticScan)
+    assert loaded[0].outputs == scan.outputs
+
+
+def test_add_scan_that_cant_be_written_is_not_kept_or_logged(created: Project) -> None:
+    """If the file can't be written, memory and log stay as they were."""
+    entries_before = len(created.log.entries)
+    created.path = created.path / "missing"  # writing now fails: scans/ can't be made in a missing folder
+    with pytest.raises(OSError):
+        created.add_scan(StaticScan())
+    assert created.scans == []
+    assert len(created.log.entries) == entries_before
 
 
 def test_load_scans_twice_does_not_duplicate(created: Project) -> None:

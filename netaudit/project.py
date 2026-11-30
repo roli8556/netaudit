@@ -193,6 +193,15 @@ class Project:
                 raise ValueError(f"{scan_file} is damaged: {error}") from error
         self.scans = scans
 
+    def add_scan(self, scan: Scan) -> Path:
+        """Write the scan to scans/, keep it in self.scans, log a summary, and return the file's path.
+
+        If writing fails (OSError), the scan isn't kept and nothing is logged."""
+        path = scan.write(self.path / "scans", self.enc_handler)
+        self.scans.append(scan)
+        self.log.write(LogEntry(f"{scan.summary()}, saved as {path.name}", LogCategory.SCAN), self.enc_handler)
+        return path
+
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":
         """Create the project directory, subdirectories, salt file and configuration file, and return the new project.

@@ -35,6 +35,10 @@ class Scan:
         self.path = path
         return path
 
+    def summary(self) -> str:
+        """One line about this scan, for the log. Subclasses tell more."""
+        return type(self).__name__
+
 
 # Commands each topic method collects. Every one must also be in READ_COMMANDS, or run() refuses it.
 DEVICE_INFO_COMMANDS = ("show version",)
@@ -50,6 +54,22 @@ class StaticScan(Scan):
     # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
     # A command that fails after connecting is stored in outputs instead, starting with COMMAND_FAILED.
     errors: dict[str, str] = field(default_factory=dict)
+
+    def summary(self) -> str:
+        """The scan type, how many hosts it covered, and how many connections and commands failed."""
+        hosts = len(set(self.outputs) | set(self.errors))  # | is union: every IP in either dict, once
+        failed_commands = sum(
+            output.startswith(COMMAND_FAILED)  # True counts as 1, False as 0
+            for host_outputs in self.outputs.values()
+            for output in host_outputs.values()
+        )
+        return f"StaticScan: {hosts} hosts, {len(self.errors)} could not connect, {failed_commands} commands failed"
+
+    def collect(self, connection: Connection) -> None:
+        """Collect everything with all collect_* methods, storing the outputs under the host's IP.
+
+        A failed command is stored in outputs and raises CommandFailed, which stops the rest for this host."""
+        self.collect_device_info(connection)
 
     def collect_device_info(self, connection: Connection) -> None:
         """Collect what the device is (model, IOS version) from the open connection's host."""

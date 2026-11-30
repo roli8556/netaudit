@@ -231,3 +231,41 @@ def test_an_error_that_isnt_command_failed_stores_nothing() -> None:
     with pytest.raises(ValueError):
         scan._collect(connection, ("show version",))
     assert scan.outputs == {"192.0.2.11": {}}
+
+
+def test_collect_runs_every_topic() -> None:
+    """collect gathers what each collect_* method would, in one call per host."""
+    scan = StaticScan()
+    connection = FakeConnection("192.0.2.11")
+    scan.collect(connection)
+    assert connection.sent == list(DEVICE_INFO_COMMANDS)
+
+
+def test_collect_stops_at_a_failed_command() -> None:
+    """A CommandFailed from any topic comes out of collect, so the host loop can move on."""
+    scan = StaticScan()
+    with pytest.raises(CommandFailed):
+        scan.collect(FailingConnection("192.0.2.11", "show version", CommandFailed("timed out")))
+    assert scan.outputs["192.0.2.11"]["show version"] == f"{COMMAND_FAILED}timed out"
+
+
+def test_base_summary_is_the_type_name() -> None:
+    """A scan with nothing more to tell names its type."""
+    assert Scan().summary() == "Scan"
+
+
+def test_static_scan_summary_counts_hosts_and_failures() -> None:
+    """Hosts in outputs or errors count once each, plus connections and commands that failed."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Cisco IOS Software"},
+            "192.0.2.13": {"show version": f"{COMMAND_FAILED}timed out"},
+        },
+        errors={"192.0.2.12": "Timed out"},
+    )
+    assert scan.summary() == "StaticScan: 3 hosts, 1 could not connect, 1 commands failed"
+
+
+def test_empty_static_scan_summary() -> None:
+    """A scan that collected nothing says so."""
+    assert StaticScan().summary() == "StaticScan: 0 hosts, 0 could not connect, 0 commands failed"

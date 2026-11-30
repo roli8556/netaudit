@@ -83,11 +83,11 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 510 passed.
+  Expected: 517 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: S7b2, `_collect` catches CommandFailed, stores `COMMAND_FAILED + error` in `outputs[ip][command]`
-  and raises it again (the host is done). `COMMAND_FAILED` is a constant in scans.py, so readers can check for it.
-- Next: S7c1 `add_scan` + `summary()` (also counts failed commands), then S7c2 `set_host_key`, S7d menu.
+- Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
+  `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
+- Next: S7c2 `set_host_key`, then S7d menu.
   Nothing catches CommandFailed after `_collect` yet: S7d's host loop will (log a WARNING, next host).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -122,7 +122,7 @@ Update this section in the commit of every step.
   [x] S7a: `StaticScan` with `outputs` and `errors`, in SCAN_TYPES.
   [x] S7b: `collect_device_info(connection)` with `DEVICE_INFO_COMMANDS` (a tuple, "show version" for now), through `_collect`.
   [x] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
-  [ ] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`.
+  [x] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`. `StaticScan.collect` runs all topics.
   [ ] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log.
   [ ] S7d: Menu "Static scan" of one chosen host (all hosts in Milestone 3): asks about unknown keys, prints the output, catches SSH errors.
 - [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
