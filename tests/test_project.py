@@ -860,27 +860,24 @@ def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
 
 
 def test_check_connectivity_with_every_host_reachable(created: Project, host: Host, fake_devices: Any) -> None:
-    """Every host is None (OK), and nothing is logged as a warning."""
+    """Every host is returned, and nothing is logged as a warning."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
     created.add_host(host)
-    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.add_host(second)
     entries_before = len(created.log.entries)
-    created.check_connectivity(None)
-    assert created.connectivity == {"192.0.2.11": None, "192.0.2.12": None}
+    assert created.check_connectivity(None) == [host, second]
     assert len(created.log.entries) == entries_before
 
 
 def test_check_connectivity_records_a_failed_host_and_goes_on(
     created: Project, host: Host, fake_devices: Any
 ) -> None:
-    """The failed host gets its reason and a WARNING, and the next host is still checked."""
+    """The failed host isn't returned and gets a WARNING with the reason, and the next host is still checked."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
     created.add_host(host)
-    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.add_host(second)
     fake_devices.failing = {"192.0.2.11"}
-    created.check_connectivity(None)
-    assert created.connectivity == {
-        "192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed",
-        "192.0.2.12": None,
-    }
+    assert created.check_connectivity(None) == [second]
     last = created.log.entries[-1]
     assert last.message == "Could not connect to 192.0.2.11: Socket is closed"
     assert last.level == LogLevel.WARNING
@@ -891,8 +888,7 @@ def test_check_connectivity_stores_a_key_trusted_on_the_way(created: Project, ho
     created.add_host(host)
     key = new_key_text()
     fake_devices.keys = {"192.0.2.11": key}
-    created.check_connectivity(lambda ip, fingerprint: True)
-    assert created.connectivity == {"192.0.2.11": None}
+    assert created.check_connectivity(lambda ip, fingerprint: True) == [host]
     assert host.ssh_host_public_key == key
     assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
 
@@ -904,16 +900,10 @@ def test_check_connectivity_doesnt_store_a_key_when_the_login_fails(
     created.add_host(host)
     fake_devices.keys = {"192.0.2.11": new_key_text()}
     fake_devices.failing = {"192.0.2.11"}
-    created.check_connectivity(lambda ip, fingerprint: True)
-    assert created.connectivity["192.0.2.11"] is not None
+    assert created.check_connectivity(lambda ip, fingerprint: True) == []
     assert host.ssh_host_public_key is None
 
 
-def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devices: Any) -> None:
-    """A host removed since the last check is gone from the result."""
-    created.add_host(host)
-    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
-    created.check_connectivity(None)
-    created.remove_host("192.0.2.12")
-    created.check_connectivity(None)
-    assert created.connectivity == {"192.0.2.11": None}
+def test_check_connectivity_with_no_hosts_returns_an_empty_list(created: Project, fake_devices: Any) -> None:
+    """Nothing to check, nothing reachable."""
+    assert created.check_connectivity(None) == []

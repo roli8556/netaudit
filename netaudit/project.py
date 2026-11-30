@@ -101,8 +101,6 @@ class Project:
     scans: list[Scan] = field(default_factory=list)
     log: ProjectLog = field(init=False)  # made from path in __post_init__, not given by the caller
     issues: dict[ProjectIssue, list[str]] = field(default_factory=dict)  # found by load, cleared when fixed
-    # IP -> None if logging in worked, else why not. Filled by check_connectivity, never saved.
-    connectivity: dict[str, str | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Attach the project's log. This doesn't touch the disk."""
@@ -199,12 +197,13 @@ class Project:
             self.enc_handler,
         )
 
-    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> None:
-        """Log in to every host, one at a time, and close again. The result goes in self.connectivity.
+    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> list[Host]:
+        """Log in to every host, one at a time, and close again. Return the hosts where logging in worked.
 
         confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
-        on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING."""
-        self.connectivity = {}
+        on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
+        in the log with the reason."""
+        reachable = []
         for host in self.hosts:
             try:
                 with Connection(
@@ -216,10 +215,10 @@ class Project:
                 ) as connection:  # logging in is the test
                     if connection.new_host_public_key is not None:
                         self.set_host_key(host.ip, connection.new_host_public_key)
-                self.connectivity[host.ip] = None
+                reachable.append(host)
             except ConnectFailed as error:
-                self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+        return reachable
 
     def load_scans(self) -> None:
         """Load the scans (encrypted JSON files) from the scans directory in the project directory.
