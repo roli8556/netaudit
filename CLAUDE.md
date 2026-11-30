@@ -83,7 +83,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 569 passed.
+  Expected: 574 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Last finished step: S7c1, `Project.add_scan(scan)` (write, keep, log `scan.summary()`), `Scan.summary()` and
   `StaticScan.summary()` (hosts, could not connect, commands failed), and my `StaticScan.collect(connection)` (all topics).
@@ -108,7 +108,9 @@ Update this section in the commit of every step.
   fix, where, origin_command), data only.
   F2, tests/samples/show_version_iol_l2.txt: a lab show version, hostname and serial replaced.
   IOL reports config register 0x0 (no ROMmon), not 0x2102: a config register rule must not flag that.
-- Next: F3 parse_show_version,
+  F3, `netaudit/parsers.py`: ShowVersion (hostname, version, image, uptime, config_register) and
+  `ShowVersion.parse(output)`, one regex per fact, None when not found, hostname checked with is_valid_hostname.
+- Next:
   F4 the first rule, F5 scan.findings filled in run_static_scan.
 - Also: try create/load, add host, fingerprint, and a static scan against SW1 in the lab. Later, its own step: tell a refused host key apart (idea B, not decided).
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
@@ -149,7 +151,7 @@ Update this section in the commit of every step.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
-  [ ] F3: parse_show_version -> ShowVersion facts (hostname, IOS version, uptime, config register...).
+  [x] F3: ShowVersion.parse -> ShowVersion facts (hostname, version, image, uptime, config register).
   [ ] F4: the first rule on ShowVersion -> list[Finding].
   [ ] F5: StaticScan.findings, filled in run_static_scan (parse, run rules), saved with the scan.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
@@ -214,6 +216,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
+- `netaudit/parsers.py`: ShowVersion, the facts from show version, and its parse classmethod.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
@@ -260,7 +263,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   A bad answer while creating goes back to the start menu with an error; nothing is created.
 - `hostname` and `privilege_level` are read from the device after login, not typed in. None = not read yet.
   `privilege_level` is the SSH user's level at login (0-15, checked when set). It is not a write protection.
-- Device output is parsed by a parser class (Milestone 2), not by Host. Host only checks the values it gets.
+- Device output is parsed in `parsers.py`, not by Host (decided by me): one dataclass of facts per command, with a
+  `parse(output)` classmethod. Rules are never methods of it: they live separately, one file each. Host only checks the values it gets.
 - `__post_init__` only runs when a Host is created, not when a field is assigned later. The parser must check
   values before assigning them, with the same functions (like `is_valid_hostname`) so each rule exists once.
 - `add_host` and `remove_host` save hosts.enc right away. If saving fails, the change is undone in memory.
