@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 626 passed.
+  Expected: 647 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -94,7 +94,7 @@ Update this section in the commit of every step.
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
   2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
-     V4d done, next V4b.
+     V4d and V4b done, next V4c.
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -173,9 +173,10 @@ Update this section in the commit of every step.
       Every failure is OSError. Verified: read(n) returns a cut-off file without an error (then
       response.length > 0), and Cisco sends chunked, where a cut-off raises IncompleteRead (not an OSError,
       converted). Tests replace urlopen with monkeypatch and a FakeResponse, never the internet.
-      [ ] V4b (agreed): read_changes(text) -> (changes, bad_lines). A bad line is skipped and returned, more
-      than MAX_BAD_LINES (10) is a ValueError. The minimum line count (MIN_CHANGES_LINES, 2000) is checked
-      in V4e (decided by me), not in read_changes.
+      [x] V4b: read_changes(text) -> (changes, bad_lines), CHANGES_LINE (one regex, fullmatch). A bad line or a
+      repeated path is skipped and returned (decided by me, instead of refusing the whole file), more than
+      MAX_BAD_LINES (10) is a ValueError. The minimum line count (MIN_CHANGES_LINES, 2000) is checked in V4e
+      (decided by me), not in read_changes. Times stay text: one fixed UTC shape, so text order = time order.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)

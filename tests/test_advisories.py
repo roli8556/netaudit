@@ -14,12 +14,13 @@ import pytest
 from netaudit.advisories import (
     CSAF_URL,
     DOWNLOAD_TIMEOUT,
+    MAX_BAD_LINES,
     MAX_DOWNLOAD_SIZE,
     Advisory,
     build_index,
     download_csaf,
-    download_csaf,
     read_advisory,
+    read_changes,
 )
 
 CSAF_SAMPLES = Path(__file__).parent / "samples" / "csaf"
@@ -221,3 +222,83 @@ def test_download_lets_an_http_error_through_as_os_error(monkeypatch: pytest.Mon
     use_fake_urlopen(monkeypatch, error)
     with pytest.raises(OSError, match="403"):
         download_csaf("changes.csv")
+
+
+GOOD_LINE = "2026/cisco-sa-iosxe-tls-dos-tvgldezl.json,2026-11-14T05:47:04Z"
+
+
+def test_read_changes_reads_every_line_of_the_sample() -> None:
+    """All 8 real lines are good, including names with . and _ and without the usual cisco-sa- start."""
+    changes, bad_lines = read_changes((CSAF_SAMPLES / "changes.csv").read_text(encoding="utf-8"))
+    assert len(changes) == 8
+    assert bad_lines == []
+    assert changes["2026/cisco-sa-iosxe-tls-dos-tvgldezl.json"] == "2026-11-14T05:47:04Z"
+    assert "2026/cisco-sa-ftd-tls1.3-dos-dlxwfwgf.json" in changes
+    assert "2018/cisco-20180718-nexus-9000-dos.json" in changes
+
+
+def test_read_changes_accepts_windows_line_breaks() -> None:
+    """Git on Windows can turn line breaks into Windows ones (CR LF) on checkout: the result must be the same."""
+    text = (CSAF_SAMPLES / "changes.csv").read_text(encoding="utf-8")
+    assert read_changes(text.replace("\n", "\r\n")) == read_changes(text)
+
+
+def test_read_changes_of_empty_text() -> None:
+    """No lines: nothing changed and nothing bad (the minimum line count is checked by the caller)."""
+    assert read_changes("") == ({}, [])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "../evil.json,2026-11-14T05:47:04Z",  # leaves the folder
+        "2026/../../evil.json,2026-11-14T05:47:04Z",  # leaves the folder through a second /
+        "2026/sub/x.json,2026-11-14T05:47:04Z",  # a second folder level
+        "2026\\x.json,2026-11-14T05:47:04Z",  # a Windows folder separator (\\ is one backslash)
+        "2026/.hidden.json,2026-11-14T05:47:04Z",  # a name starting with a dot
+        "2026/Cisco-SA-X.json,2026-11-14T05:47:04Z",  # uppercase
+        "2026/x.txt,2026-11-14T05:47:04Z",  # not .json
+        "2026/x.json",  # no time
+        "2026/x.json,2026-11-14T05:4",  # cut off
+        "2026/x.json,2026-11-14T05:47:04",  # no Z (not UTC)
+        "2026/x.json,14 Nov 2026",  # another time format
+        "2026/x.json,2026-11-14T05:47:04Z,extra",  # an extra field
+        '"2026/x.json","2026-11-14T05:47:04Z"',  # quoted
+        "<HTML><HEAD>",  # an error page
+    ],
+)
+def test_read_changes_leaves_out_a_bad_line(line: str) -> None:
+    """A bad line is returned in bad_lines and its path is never in changes; the good line is kept."""
+    changes, bad_lines = read_changes(GOOD_LINE + "\n" + line)
+    assert list(changes) == ["2026/cisco-sa-iosxe-tls-dos-tvgldezl.json"]
+    assert bad_lines == [line]
+
+
+def test_read_changes_keeps_the_first_of_a_repeated_path() -> None:
+    """A path listed twice: the first time is used, the second line is bad."""
+    second = "2026/cisco-sa-iosxe-tls-dos-tvgldezl.json,2026-12-01T00:00:00Z"
+    changes, bad_lines = read_changes(GOOD_LINE + "\n" + second)
+    assert changes == {"2026/cisco-sa-iosxe-tls-dos-tvgldezl.json": "2026-11-14T05:47:04Z"}
+    assert bad_lines == [second]
+
+
+def test_read_changes_accepts_exactly_the_maximum_of_bad_lines() -> None:
+    """MAX_BAD_LINES bad lines are still skipped and reported."""
+    lines = [GOOD_LINE] + ["bad"] * MAX_BAD_LINES
+    changes, bad_lines = read_changes("\n".join(lines))
+    assert len(changes) == 1
+    assert len(bad_lines) == MAX_BAD_LINES
+
+
+def test_read_changes_refuses_one_bad_line_more_than_the_maximum() -> None:
+    """One more and the whole file is refused, naming the first bad line."""
+    lines = [GOOD_LINE] + ["bad"] * (MAX_BAD_LINES + 1)
+    with pytest.raises(ValueError, match="11 lines .* first: 'bad'"):
+        read_changes("\n".join(lines))
+
+
+def test_read_changes_refuses_an_html_error_page() -> None:
+    """What Cisco's CDN sent for a blocked User-Agent: far more than MAX_BAD_LINES bad lines."""
+    page = "<HTML><HEAD>\n<TITLE>Access Denied</TITLE>\n</HEAD><BODY>\n" + "<P>line</P>\n" * 10 + "</BODY>\n</HTML>"
+    with pytest.raises(ValueError, match="first: '<HTML><HEAD>'"):
+        read_changes(page)

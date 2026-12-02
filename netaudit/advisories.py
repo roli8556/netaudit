@@ -5,6 +5,7 @@ They are kept in a shared folder, not in a project: the data is public and the s
 
 import http.client
 import json
+import re
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -17,6 +18,13 @@ ADVISORIES_FOLDER = SHARED_FOLDER / "advisories"
 CSAF_URL = "https://www.cisco.com/.well-known/csaf/"
 DOWNLOAD_TIMEOUT = 30  # seconds without an answer before giving up
 MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024  # 20 MB: the largest advisory today is well under 1 MB
+
+# One line of changes.csv: "2026/cisco-sa-iosxe-tls-dos-tvgldezl.json,2026-11-14T05:47:04Z".
+# Group 1, the path: a year folder and one file name (lowercase letters, digits, . _ -, not starting with a dot),
+# so it can never point outside our folder (no "..", no second "/", no "\").
+# Group 2, the time: always this exact shape in UTC, so comparing two of them as text compares the times.
+CHANGES_LINE = re.compile(r"(\d{4}/[a-z0-9][a-z0-9._-]*\.json),(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
+MAX_BAD_LINES = 10  # more bad lines than this: the file isn't changes.csv (e.g. an error page), use none of it
 
 
 @dataclass
@@ -140,3 +148,27 @@ def download_csaf(path: str) -> bytes:
     except http.client.IncompleteRead as error:  # a cut-off chunked download (what Cisco sends): not an OSError
         raise OSError(f"{url} was cut off") from error
     return data
+
+
+def read_changes(text: str) -> tuple[dict[str, str], list[str]]:
+    """Read the text of changes.csv: which advisory file last changed when.
+
+    Returns (changes, bad_lines): changes maps each path to its time, e.g.
+    {"2026/cisco-sa-iosxe-tls-dos-tvgldezl.json": "2026-11-14T05:47:04Z"}, and bad_lines lists the lines
+    that don't match CHANGES_LINE or repeat a path. A bad line is left out, so its path is never used.
+    Raises ValueError if there are more than MAX_BAD_LINES bad lines: then it isn't changes.csv."""
+    changes = {}
+    bad_lines = []
+    for line in text.splitlines():  # handles both \n and \r\n, and a last line without a line break
+        if line == "":
+            continue
+        match = CHANGES_LINE.fullmatch(line)  # the whole line must match, not just a part of it
+        if match is None or match.group(1) in changes:
+            bad_lines.append(line)
+            continue
+        changes[match.group(1)] = match.group(2)
+    if len(bad_lines) > MAX_BAD_LINES:
+        raise ValueError(
+            f"changes.csv has {len(bad_lines)} lines that aren't 'year/name.json,time', first: {bad_lines[0]!r}"
+        )
+    return changes, bad_lines
