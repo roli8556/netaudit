@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 663 passed.
+  Expected: 665 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -93,8 +93,7 @@ Update this section in the commit of every step.
   1. Go through what we wrote in advisories.py together until I understand it: read_advisory (the tree walk with
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
-  2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
-     V4d, V4b, V4c and V4e1 done, next V4e2.
+  2. V4 is done (2026-12-02), not yet run for real against Cisco (~2900 downloads the first time).
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -159,10 +158,9 @@ Update this section in the commit of every step.
       can't read, leave out advisories without affected versions, write index.json = {"built": time,
       "advisories": [asdict(Advisory), ...]} via a .tmp file. The index is the list of advisories, not
       version -> advisories (decided by me: simpler; the rule checks each advisory's affected lists).
-  [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
+  [x] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
       urllib (standard library, no new dependency), fixed https base URL, paths from changes.csv checked before
-      use (path traversal), each file through a .tmp, our copy of changes.csv saved last (an interrupted run
-      just continues next time). No hash check (decided by me). Steps: V4b read_changes, V4c changed_csaf_files,
+      use (path traversal), each file through a .tmp, an interrupted run continues next time (V4e2). No hash check (decided by me). Steps: V4b read_changes, V4c changed_csaf_files,
       V4d download_csaf, V4e update_advisories.
       [x] V4a: changes.csv verified (2026-12-02), sample in tests/samples/csaf/changes.csv. `year/name.json,time`,
       no header or quotes, ASCII, \n, no line break at the end, UTC times. 2898 lines, no duplicate paths.
@@ -183,9 +181,12 @@ Update this section in the commit of every step.
       [x] V4e1: update_advisories(folder) -> UpdateResult(downloaded, bad_lines, skipped). changes.csv must be
       ASCII and list at least MIN_CHANGES_LINES (2000), checked before anything is written. A damaged saved
       copy counts as none (download everything once). Each file through a .tmp, our copy saved as Cisco's
-      exact bytes only after every download worked, then build_index. Stops at the first failed download.
+      exact bytes, then build_index. Stops at the first failed download.
       Not run against Cisco yet (the first run downloads ~2900 files).
-      [ ] V4e2: save progress when a run stops (finally), so the next run continues instead of starting over.
+      [x] V4e2 (decided by me, instead of a progress dict saved in finally): before downloading, delete our
+      outdated version of every file to download and save our copy. Then a file on disk is current and a
+      missing one is still to do, so V4c's missing-file check resumes a stopped run (error, Ctrl+C, power cut).
+      index.json is only rebuilt after every download worked: until then the previous one stays in use.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)

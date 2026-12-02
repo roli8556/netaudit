@@ -205,8 +205,11 @@ def update_advisories(folder: Path) -> UpdateResult:
     """Bring folder up to date with Cisco's CSAF folder: download what changed, then rebuild index.json.
 
     folder gets csaf/<year>/<file>.json (the advisories), changes.csv (our copy of Cisco's, to see what
-    changed next time) and index.json. Our copy is only saved when every download worked, so a run that
-    stops halfway downloads the same files again next time.
+    changed next time) and index.json. Outdated files are deleted and our copy is saved BEFORE downloading:
+    from then on, a file on disk is up to date and a missing one still has to be downloaded. So a run that
+    stops halfway (an error, Ctrl+C, even a power cut) continues next time, through the missing-file check
+    in changed_csaf_files. index.json is only rebuilt after every download worked, so until then the
+    previous complete index stays in use.
     Raises OSError if a download or a write fails (the run stops there), and ValueError if Cisco's
     changes.csv isn't usable: not ASCII, more than MAX_BAD_LINES bad lines, or fewer than MIN_CHANGES_LINES."""
     changes_data = download_csaf("changes.csv")
@@ -225,18 +228,22 @@ def update_advisories(folder: Path) -> UpdateResult:
             old = {}
 
     paths = changed_csaf_files(new, old, folder)
+    # path was checked by read_changes: folder / "csaf" / path always stays inside folder/"csaf"
+    for path in paths:  # a revised advisory: delete our outdated version, so missing = still to download
+        (folder / "csaf" / path).unlink(missing_ok=True)
+
+    # Save Cisco's changes.csv as our copy now, before downloading (through a .tmp, as below)
+    temp_saved = folder / "changes.csv.tmp"
+    temp_saved.write_bytes(changes_data)
+    temp_saved.replace(saved_path)
+
     for path in paths:
         data = download_csaf(path)
-        file = folder / "csaf" / path  # path was checked by read_changes: it stays inside folder/"csaf"
+        file = folder / "csaf" / path
         file.parent.mkdir(parents=True, exist_ok=True)  # the year folder, e.g. csaf/2026
         temp_file = file.with_name(file.name + ".tmp")
         temp_file.write_bytes(data)
         temp_file.replace(file)
 
-    # Every download worked: now our copy can say we have Cisco's current files (through a .tmp, as above)
-    temp_saved = folder / "changes.csv.tmp"
-    temp_saved.write_bytes(changes_data)
-    temp_saved.replace(saved_path)
-
-    skipped = build_index(folder)
+    skipped = build_index(folder)  # only reached when every download worked
     return UpdateResult(downloaded=len(paths), bad_lines=bad_lines, skipped=skipped)

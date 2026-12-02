@@ -186,41 +186,41 @@ def test_download_csaf_returns_the_bytes_from_the_csaf_folder(monkeypatch: pytes
     assert calls == [(CSAF_URL + "changes.csv", DOWNLOAD_TIMEOUT)]
 
 
-def test_download_refuses_a_redirect_away_from_the_csaf_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_refuses_a_redirect_away_from_the_csaf_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """A redirect to plain http (or anywhere else) is an OSError naming where it went."""
     use_fake_urlopen(monkeypatch, FakeResponse(b"data", url="http://www.cisco.com/.well-known/csaf/changes.csv"))
     with pytest.raises(OSError, match="redirected to http://"):
         download_csaf("changes.csv")
 
 
-def test_download_accepts_exactly_the_maximum_size(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_accepts_exactly_the_maximum_size(monkeypatch: pytest.MonkeyPatch) -> None:
     """MAX_DOWNLOAD_SIZE bytes is still allowed."""
     use_fake_urlopen(monkeypatch, FakeResponse(b"x" * MAX_DOWNLOAD_SIZE))
     assert len(download_csaf("changes.csv")) == MAX_DOWNLOAD_SIZE
 
 
-def test_download_refuses_one_byte_more_than_the_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_refuses_one_byte_more_than_the_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
     """A file larger than MAX_DOWNLOAD_SIZE is an OSError, even though only MAX + 1 bytes were read."""
     use_fake_urlopen(monkeypatch, FakeResponse(b"x" * (MAX_DOWNLOAD_SIZE + 1)))
     with pytest.raises(OSError, match="larger than"):
         download_csaf("changes.csv")
 
 
-def test_download_notices_a_cut_off_file_with_a_content_length(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_notices_a_cut_off_file_with_a_content_length(monkeypatch: pytest.MonkeyPatch) -> None:
     """The server promised 100 bytes and sent 10: read() gives no error, so length (90 left) must be checked."""
     use_fake_urlopen(monkeypatch, FakeResponse(b"0123456789", length=90))
     with pytest.raises(OSError, match="cut off: 90 bytes missing"):
         download_csaf("changes.csv")
 
 
-def test_download_turns_a_cut_off_chunked_file_into_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_turns_a_cut_off_chunked_file_into_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """IncompleteRead isn't an OSError, so download converts it: callers only catch OSError."""
     use_fake_urlopen(monkeypatch, http.client.IncompleteRead(b"0123"))
     with pytest.raises(OSError, match="was cut off"):
         download_csaf("changes.csv")
 
 
-def test_download_lets_an_http_error_through_as_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_csaf_lets_an_http_error_through_as_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """A 403 (as Cisco answers some User-Agents) is an HTTPError, which already is an OSError."""
     error = urllib.error.HTTPError(CSAF_URL + "changes.csv", 403, "Forbidden", None, None)  # type: ignore[arg-type]
     use_fake_urlopen(monkeypatch, error)
@@ -375,11 +375,17 @@ IOS_PATH = "2026/cisco-sa-ios-http-dos-sbv8xrpl.json"
 TWO_CHANGES = IOS_XE_PATH + ",2026-11-14T05:47:04Z\n" + IOS_PATH + ",2026-11-14T05:09:53Z"
 
 
-def fake_cisco(monkeypatch: pytest.MonkeyPatch, changes: str | bytes) -> list[str]:
+def fake_cisco(
+    monkeypatch: pytest.MonkeyPatch,
+    changes: str | bytes,
+    fail_path: str | None = None,
+    error: BaseException | None = None,
+) -> list[str]:
     """Replace download_csaf for one test: it serves changes as changes.csv, plus the two sample advisories.
 
-    A path it doesn't have raises OSError, as a 404 would. MIN_CHANGES_LINES is lowered to 2, so a short
-    changes.csv is enough. Returns a list that gets every path asked for."""
+    A path it doesn't have raises OSError, as a 404 would, and fail_path raises error (e.g. KeyboardInterrupt
+    for Ctrl+C). MIN_CHANGES_LINES is lowered to 2, so a short changes.csv is enough.
+    Returns a list that gets every path asked for."""
     if isinstance(changes, str):
         changes = changes.encode("ascii")
     files = {
@@ -391,6 +397,8 @@ def fake_cisco(monkeypatch: pytest.MonkeyPatch, changes: str | bytes) -> list[st
 
     def fake_download_csaf(path: str) -> bytes:
         asked.append(path)
+        if path == fail_path and error is not None:
+            raise error
         if path not in files:
             raise OSError(f"HTTP Error 404: Not Found ({path})")
         return files[path]
@@ -485,13 +493,55 @@ def test_update_advisories_with_a_damaged_copy_downloads_everything_again(
     assert (tmp_path / "changes.csv").read_text(encoding="ascii") == TWO_CHANGES
 
 
-def test_update_advisories_stops_at_a_failed_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A download fails (404 here): OSError, the files before it stay, our copy and the index aren't saved."""
-    missing = "2026/cisco-sa-missing.json"  # sorted last: the two samples come first
-    fake_cisco(monkeypatch, TWO_CHANGES + "\n" + missing + ",2026-11-14T05:00:00Z")
+def test_update_advisories_stops_at_a_failed_download_and_continues_next_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second download fails: OSError, the first file stays, our copy is already saved, no index.json.
+    The next run downloads only the missing file, then builds the index."""
+    fake_cisco(monkeypatch, TWO_CHANGES, fail_path=IOS_XE_PATH, error=OSError("HTTP Error 404: Not Found"))
     with pytest.raises(OSError, match="404"):
         update_advisories(tmp_path)
     assert (tmp_path / "csaf" / IOS_PATH).is_file()
-    assert (tmp_path / "csaf" / IOS_XE_PATH).is_file()
-    assert not (tmp_path / "changes.csv").exists()
+    assert not (tmp_path / "csaf" / IOS_XE_PATH).exists()
+    assert (tmp_path / "changes.csv").read_text(encoding="ascii") == TWO_CHANGES
     assert not (tmp_path / "index.json").exists()
+
+    asked = fake_cisco(monkeypatch, TWO_CHANGES)
+    assert update_advisories(tmp_path).downloaded == 1
+    assert asked == ["changes.csv", IOS_XE_PATH]
+    index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    assert len(index["advisories"]) == 2
+
+
+def test_update_advisories_stopped_with_ctrl_c_continues_next_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+C is a KeyboardInterrupt, not an OSError: it isn't caught, and the next run still continues."""
+    fake_cisco(monkeypatch, TWO_CHANGES, fail_path=IOS_XE_PATH, error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        update_advisories(tmp_path)
+    asked = fake_cisco(monkeypatch, TWO_CHANGES)
+    update_advisories(tmp_path)
+    assert asked == ["changes.csv", IOS_XE_PATH]
+
+
+def test_update_advisories_deletes_an_outdated_file_before_downloading_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A revised advisory whose download fails: our outdated version is gone (missing = still to do),
+    the previous index.json stays in use, and the next run downloads it."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    update_advisories(tmp_path)
+    index_before = (tmp_path / "index.json").read_text(encoding="utf-8")
+
+    revised = TWO_CHANGES.replace("2026-11-14T05:09:53Z", "2026-12-02T12:00:00Z")
+    fake_cisco(monkeypatch, revised, fail_path=IOS_PATH, error=OSError("timed out"))
+    with pytest.raises(OSError, match="timed out"):
+        update_advisories(tmp_path)
+    assert not (tmp_path / "csaf" / IOS_PATH).exists()
+    assert (tmp_path / "index.json").read_text(encoding="utf-8") == index_before
+
+    asked = fake_cisco(monkeypatch, revised)
+    update_advisories(tmp_path)
+    assert asked == ["changes.csv", IOS_PATH]
+    assert (tmp_path / "csaf" / IOS_PATH).is_file()
