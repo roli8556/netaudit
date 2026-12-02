@@ -127,6 +127,28 @@ def build_index(folder: Path) -> list[Path]:
     return skipped
 
 
+def load_index(folder: Path) -> list[Advisory] | None:
+    """Read folder/"index.json" (written by build_index) back into Advisory objects.
+
+    Returns None if there is no index yet (advisory data never updated), and [] for an index without
+    advisories. Raises OSError if it can't be read, and ValueError naming it if it is damaged: not JSON,
+    no "advisories", or an advisory with a missing or extra field. Wrong types are not checked."""
+    path = folder / "index.json"
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)  # ValueError if it isn't JSON
+        advisories = []
+        for item in data["advisories"]:  # KeyError if "advisories" is missing
+            # ** turns the dict into keyword arguments: the reverse of asdict() in build_index.
+            # TypeError if a field is missing or one too many.
+            advisories.append(Advisory(**item))
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{path} is damaged: {error}") from error
+    return advisories
+
+
 def download_csaf(path: str) -> bytes:
     """Download one file from Cisco's CSAF folder, e.g. "changes.csv" or "2026/cisco-sa-....json".
 

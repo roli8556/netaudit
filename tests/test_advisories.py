@@ -22,6 +22,7 @@ from netaudit.advisories import (
     build_index,
     changed_csaf_files,
     download_csaf,
+    load_index,
     read_advisory,
     read_changes,
     update_advisories,
@@ -143,6 +144,44 @@ def test_build_index_with_no_advisories(tmp_path: Path) -> None:
     assert build_index(tmp_path) == []
     index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
     assert index["advisories"] == []
+
+
+def test_load_index_without_an_index_is_none(tmp_path: Path) -> None:
+    """Advisory data never updated: None, not an empty list."""
+    assert load_index(tmp_path) is None
+
+
+def test_load_index_gives_back_what_build_index_saved(tmp_path: Path) -> None:
+    """build_index then load_index: the same Advisory objects as read_advisory gives for the samples."""
+    folder = advisory_folder(tmp_path)
+    build_index(folder)
+    expected = []
+    for path in sorted((folder / "csaf").rglob("*.json")):  # the order build_index uses
+        expected.append(read_advisory(path))
+    assert load_index(folder) == expected
+
+
+def test_load_index_of_an_index_without_advisories(tmp_path: Path) -> None:
+    """An index with nothing in it: [], not None."""
+    build_index(tmp_path)
+    assert load_index(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        '{"built": "2026-12-02T15:30:00"}',  # no "advisories"
+        '{"advisories": [{"id": "cisco-sa-x"}]}',  # fields missing
+        '{"advisories": [{"id": "x", "title": "t", "url": "u", "cves": [], "cvss": null, "severity": null, '
+        '"affected": {}, "extra": 1}]}',  # one field too many
+    ],
+)
+def test_load_index_of_a_damaged_index_raises_value_error_naming_it(tmp_path: Path, text: str) -> None:
+    """Every kind of damage is one ValueError that names the file."""
+    (tmp_path / "index.json").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="index.json is damaged"):
+        load_index(tmp_path)
 
 
 class FakeResponse:

@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 665 passed.
+  Expected: 672 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -94,7 +94,7 @@ Update this section in the commit of every step.
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
   2. V4 is done (2026-12-02), not yet run for real against Cisco (~2900 downloads the first time).
-  3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
+  3. V5: V5a load_index done, next V5b the rule check_known_vulnerabilities. Then V5c wiring, V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -188,6 +188,12 @@ Update this section in the commit of every step.
       missing one is still to do, so V4c's missing-file check resumes a stopped run (error, Ctrl+C, power cut).
       index.json is only rebuilt after every download worked: until then the previous one stays in use.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
+      Decided by me: compare the device's version only against families whose name contains "IOS" (netaudit
+      talks to IOS and IOS XE; their version formats differ). Cisco's CRITICAL maps to our HIGH (Severity
+      unchanged), no CVSS = MEDIUM. No index.json: the rule doesn't run and the menu says to update.
+      [x] V5a: load_index(folder) -> list[Advisory] | None (None = no index.json, [] = empty index). Damage
+      (not JSON, no "advisories", a missing or extra field) is a ValueError naming the file. Types unchecked.
+      [ ] V5b: the rule, in rules.py. [ ] V5c: wiring through run_rules, StaticScan.check and the menu.
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
