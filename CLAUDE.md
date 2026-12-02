@@ -93,7 +93,8 @@ Update this section in the commit of every step.
   1. Go through what we wrote in advisories.py together until I understand it: read_advisory (the tree walk with
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
-  2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Plan it first.
+  2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
+     next V4b.
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -159,6 +160,14 @@ Update this section in the commit of every step.
       "advisories": [asdict(Advisory), ...]} via a .tmp file. The index is the list of advisories, not
       version -> advisories (decided by me: simpler; the rule checks each advisory's affected lists).
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
+      urllib (standard library, no new dependency), fixed https base URL, paths from changes.csv checked before
+      use (path traversal), each file through a .tmp, our copy of changes.csv saved last (an interrupted run
+      just continues next time). No hash check (decided by me). Steps: V4b read_changes, V4c changed_files,
+      V4d download, V4e update_advisories.
+      [x] V4a: changes.csv verified (2026-12-02), sample in tests/samples/csaf/changes.csv. `year/name.json,time`,
+      no header or quotes, ASCII, \n, no line break at the end, UTC times. 2898 lines, no duplicate paths.
+      Names can hold `.` and `_`, and 2 don't start with `cisco-sa-`. Not strictly sorted: compare every line.
+      A User-Agent of "netaudit" gets 403 Access Denied, urllib's default works: keep the default.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
