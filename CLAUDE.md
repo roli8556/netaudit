@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 654 passed.
+  Expected: 663 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -94,7 +94,7 @@ Update this section in the commit of every step.
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
   2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
-     V4d, V4b and V4c done, next V4e.
+     V4d, V4b, V4c and V4e1 done, next V4e2.
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -180,6 +180,12 @@ Update this section in the commit of every step.
       [x] V4c: changed_csaf_files(new, old, folder) -> sorted paths in new that are not in old, have another
       time (!=, not >: an earlier time counts too), or whose file is missing from folder/"csaf" (decided by me:
       always download missing files, judged from the new changes.csv). A path only in old is left alone.
+      [x] V4e1: update_advisories(folder) -> UpdateResult(downloaded, bad_lines, skipped). changes.csv must be
+      ASCII and list at least MIN_CHANGES_LINES (2000), checked before anything is written. A damaged saved
+      copy counts as none (download everything once). Each file through a .tmp, our copy saved as Cisco's
+      exact bytes only after every download worked, then build_index. Stops at the first failed download.
+      Not run against Cisco yet (the first run downloads ~2900 files).
+      [ ] V4e2: save progress when a run stops (finally), so the next run continues instead of starting over.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)

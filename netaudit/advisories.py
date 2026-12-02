@@ -25,6 +25,7 @@ MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024  # 20 MB: the largest advisory today is wel
 # Group 2, the time: always this exact shape in UTC, so comparing two of them as text compares the times.
 CHANGES_LINE = re.compile(r"(\d{4}/[a-z0-9][a-z0-9._-]*\.json),(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 MAX_BAD_LINES = 10  # more bad lines than this: the file isn't changes.csv (e.g. an error page), use none of it
+MIN_CHANGES_LINES = 2000  # fewer advisories listed than this (2899 in 2026-12): cut off or not Cisco's, use none
 
 
 @dataclass
@@ -189,3 +190,53 @@ def changed_csaf_files(new: dict[str, str], old: dict[str, str], folder: Path) -
         elif not (folder / "csaf" / path).is_file():  # our copy is gone
             changed.append(path)
     return sorted(changed)
+
+
+@dataclass
+class UpdateResult:
+    """What update_advisories did, for the menu to report."""
+
+    downloaded: int  # advisory files downloaded this time
+    bad_lines: list[str]  # lines of Cisco's changes.csv that were left out (see read_changes)
+    skipped: list[Path]  # advisory files build_index couldn't read
+
+
+def update_advisories(folder: Path) -> UpdateResult:
+    """Bring folder up to date with Cisco's CSAF folder: download what changed, then rebuild index.json.
+
+    folder gets csaf/<year>/<file>.json (the advisories), changes.csv (our copy of Cisco's, to see what
+    changed next time) and index.json. Our copy is only saved when every download worked, so a run that
+    stops halfway downloads the same files again next time.
+    Raises OSError if a download or a write fails (the run stops there), and ValueError if Cisco's
+    changes.csv isn't usable: not ASCII, more than MAX_BAD_LINES bad lines, or fewer than MIN_CHANGES_LINES."""
+    changes_data = download_csaf("changes.csv")
+    text = changes_data.decode("ascii")  # UnicodeDecodeError, a ValueError, if it isn't plain ASCII
+    new, bad_lines = read_changes(text)
+    if len(new) < MIN_CHANGES_LINES:
+        raise ValueError(f"changes.csv lists only {len(new)} advisories, at least {MIN_CHANGES_LINES} expected")
+
+    folder.mkdir(parents=True, exist_ok=True)
+    saved_path = folder / "changes.csv"
+    old = {}  # first run: no saved copy yet, so everything is new
+    if saved_path.is_file():
+        try:
+            old, _ = read_changes(saved_path.read_text(encoding="ascii"))  # _ : its bad lines aren't needed
+        except ValueError:  # our copy is damaged: download everything once, rather than be stuck for good
+            old = {}
+
+    paths = changed_csaf_files(new, old, folder)
+    for path in paths:
+        data = download_csaf(path)
+        file = folder / "csaf" / path  # path was checked by read_changes: it stays inside folder/"csaf"
+        file.parent.mkdir(parents=True, exist_ok=True)  # the year folder, e.g. csaf/2026
+        temp_file = file.with_name(file.name + ".tmp")
+        temp_file.write_bytes(data)
+        temp_file.replace(file)
+
+    # Every download worked: now our copy can say we have Cisco's current files (through a .tmp, as above)
+    temp_saved = folder / "changes.csv.tmp"
+    temp_saved.write_bytes(changes_data)
+    temp_saved.replace(saved_path)
+
+    skipped = build_index(folder)
+    return UpdateResult(downloaded=len(paths), bad_lines=bad_lines, skipped=skipped)

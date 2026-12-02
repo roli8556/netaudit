@@ -11,17 +11,20 @@ from pathlib import Path
 
 import pytest
 
+import netaudit.advisories
 from netaudit.advisories import (
     CSAF_URL,
     DOWNLOAD_TIMEOUT,
     MAX_BAD_LINES,
     MAX_DOWNLOAD_SIZE,
     Advisory,
+    UpdateResult,
     build_index,
     changed_csaf_files,
     download_csaf,
     read_advisory,
     read_changes,
+    update_advisories,
 )
 
 CSAF_SAMPLES = Path(__file__).parent / "samples" / "csaf"
@@ -365,3 +368,130 @@ def test_changed_csaf_files_leaves_a_path_only_in_old_alone(tmp_path: Path) -> N
     folder = csaf_folder_with(tmp_path, ["2026/a.json", "2026/gone.json"])
     assert changed_csaf_files(new, old, folder) == []
     assert (folder / "csaf" / "2026" / "gone.json").is_file()
+
+
+IOS_XE_PATH = "2026/cisco-sa-iosxe-tls-dos-tvgldezl.json"
+IOS_PATH = "2026/cisco-sa-ios-http-dos-sbv8xrpl.json"
+TWO_CHANGES = IOS_XE_PATH + ",2026-11-14T05:47:04Z\n" + IOS_PATH + ",2026-11-14T05:09:53Z"
+
+
+def fake_cisco(monkeypatch: pytest.MonkeyPatch, changes: str | bytes) -> list[str]:
+    """Replace download_csaf for one test: it serves changes as changes.csv, plus the two sample advisories.
+
+    A path it doesn't have raises OSError, as a 404 would. MIN_CHANGES_LINES is lowered to 2, so a short
+    changes.csv is enough. Returns a list that gets every path asked for."""
+    if isinstance(changes, str):
+        changes = changes.encode("ascii")
+    files = {
+        "changes.csv": changes,
+        IOS_XE_PATH: (CSAF_SAMPLES / "cisco-sa-iosxe-tls-dos-tvgldezl.json").read_bytes(),
+        IOS_PATH: (CSAF_SAMPLES / "cisco-sa-ios-http-dos-sbv8xrpl-trimmed.json").read_bytes(),
+    }
+    asked = []
+
+    def fake_download_csaf(path: str) -> bytes:
+        asked.append(path)
+        if path not in files:
+            raise OSError(f"HTTP Error 404: Not Found ({path})")
+        return files[path]
+
+    monkeypatch.setattr(netaudit.advisories, "download_csaf", fake_download_csaf)
+    monkeypatch.setattr(netaudit.advisories, "MIN_CHANGES_LINES", 2)
+    return asked
+
+
+def test_update_advisories_first_run_downloads_everything(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """changes.csv first, then every advisory (sorted); files, our copy and index.json written, no .tmp left."""
+    asked = fake_cisco(monkeypatch, TWO_CHANGES)
+    result = update_advisories(tmp_path)
+    assert asked == ["changes.csv", IOS_PATH, IOS_XE_PATH]
+    assert result == UpdateResult(downloaded=2, bad_lines=[], skipped=[])
+    sample = (CSAF_SAMPLES / "cisco-sa-iosxe-tls-dos-tvgldezl.json").read_bytes()
+    assert (tmp_path / "csaf" / IOS_XE_PATH).read_bytes() == sample
+    assert (tmp_path / "changes.csv").read_text(encoding="ascii") == TWO_CHANGES
+    index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    assert len(index["advisories"]) == 2
+    assert list(tmp_path.rglob("*.tmp")) == []
+
+
+def test_update_advisories_with_nothing_changed_downloads_only_changes_csv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second run with the same changes.csv: no advisory is downloaded again."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    update_advisories(tmp_path)
+    asked = fake_cisco(monkeypatch, TWO_CHANGES)  # a fresh list for the second run
+    result = update_advisories(tmp_path)
+    assert asked == ["changes.csv"]
+    assert result.downloaded == 0
+
+
+def test_update_advisories_downloads_only_a_revised_advisory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cisco changed one file's time: only that file is downloaded, and our copy gets the new time."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    update_advisories(tmp_path)
+    revised = TWO_CHANGES.replace("2026-11-14T05:09:53Z", "2026-12-02T12:00:00Z")
+    asked = fake_cisco(monkeypatch, revised)
+    update_advisories(tmp_path)
+    assert asked == ["changes.csv", IOS_PATH]
+    assert (tmp_path / "changes.csv").read_text(encoding="ascii") == revised
+
+
+def test_update_advisories_creates_a_missing_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first run on a new machine: ~/.netaudit/advisories doesn't exist yet."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    folder = tmp_path / ".netaudit" / "advisories"
+    assert update_advisories(folder).downloaded == 2
+    assert (folder / "index.json").is_file()
+
+
+def test_update_advisories_reports_bad_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bad line in Cisco's changes.csv is left out and returned, the rest is downloaded."""
+    fake_cisco(monkeypatch, TWO_CHANGES + "\n../evil.json,2026-11-14T05:47:04Z")
+    result = update_advisories(tmp_path)
+    assert result.downloaded == 2
+    assert result.bad_lines == ["../evil.json,2026-11-14T05:47:04Z"]
+
+
+def test_update_advisories_refuses_too_few_advisories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fewer than MIN_CHANGES_LINES (2 here): ValueError, nothing downloaded or written."""
+    asked = fake_cisco(monkeypatch, IOS_XE_PATH + ",2026-11-14T05:47:04Z")
+    with pytest.raises(ValueError, match="only 1 advisories, at least 2"):
+        update_advisories(tmp_path)
+    assert asked == ["changes.csv"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_update_advisories_refuses_a_changes_csv_that_isnt_ascii(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bytes that aren't ASCII: UnicodeDecodeError, which is a ValueError, and nothing written."""
+    fake_cisco(monkeypatch, TWO_CHANGES.encode("ascii") + "\nå".encode("utf-8"))
+    with pytest.raises(ValueError):
+        update_advisories(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_update_advisories_with_a_damaged_copy_downloads_everything_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Our saved copy can't be read: it counts as no copy, so every advisory is downloaded once more."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    update_advisories(tmp_path)
+    (tmp_path / "changes.csv").write_text("damaged\n" * (MAX_BAD_LINES + 1), encoding="ascii")
+    asked = fake_cisco(monkeypatch, TWO_CHANGES)
+    assert update_advisories(tmp_path).downloaded == 2
+    assert asked == ["changes.csv", IOS_PATH, IOS_XE_PATH]
+    assert (tmp_path / "changes.csv").read_text(encoding="ascii") == TWO_CHANGES
+
+
+def test_update_advisories_stops_at_a_failed_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A download fails (404 here): OSError, the files before it stay, our copy and the index aren't saved."""
+    missing = "2026/cisco-sa-missing.json"  # sorted last: the two samples come first
+    fake_cisco(monkeypatch, TWO_CHANGES + "\n" + missing + ",2026-11-14T05:00:00Z")
+    with pytest.raises(OSError, match="404"):
+        update_advisories(tmp_path)
+    assert (tmp_path / "csaf" / IOS_PATH).is_file()
+    assert (tmp_path / "csaf" / IOS_XE_PATH).is_file()
+    assert not (tmp_path / "changes.csv").exists()
+    assert not (tmp_path / "index.json").exists()
