@@ -172,3 +172,20 @@ def read_changes(text: str) -> tuple[dict[str, str], list[str]]:
             f"changes.csv has {len(bad_lines)} lines that aren't 'year/name.json,time', first: {bad_lines[0]!r}"
         )
     return changes, bad_lines
+
+
+def changed_csaf_files(new: dict[str, str], old: dict[str, str], folder: Path) -> list[str]:
+    """The advisory files to download: every path in new (the changes.csv just downloaded) that is
+    new since old (our saved copy), has another time than in old, or is missing from folder/"csaf".
+
+    A path only in old is left alone: its local file stays. Returns the paths sorted, so the result
+    and the download order are always the same. Reads nothing but the file list of folder/"csaf"."""
+    changed = []
+    for path in new:  # a for loop over a dict goes through its keys
+        if path not in old:  # a new advisory
+            changed.append(path)
+        elif new[path] != old[path]:  # revised (or, rarely, set back) since our copy
+            changed.append(path)
+        elif not (folder / "csaf" / path).is_file():  # our copy is gone
+            changed.append(path)
+    return sorted(changed)

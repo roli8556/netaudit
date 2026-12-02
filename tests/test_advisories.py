@@ -18,6 +18,7 @@ from netaudit.advisories import (
     MAX_DOWNLOAD_SIZE,
     Advisory,
     build_index,
+    changed_csaf_files,
     download_csaf,
     read_advisory,
     read_changes,
@@ -302,3 +303,65 @@ def test_read_changes_refuses_an_html_error_page() -> None:
     page = "<HTML><HEAD>\n<TITLE>Access Denied</TITLE>\n</HEAD><BODY>\n" + "<P>line</P>\n" * 10 + "</BODY>\n</HTML>"
     with pytest.raises(ValueError, match="first: '<HTML><HEAD>'"):
         read_changes(page)
+
+
+def csaf_folder_with(tmp_path: Path, paths: list[str]) -> Path:
+    """An advisories folder whose csaf/ holds an (empty) file for each path, as if downloaded before."""
+    for path in paths:
+        file = tmp_path / "csaf" / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("{}", encoding="utf-8")
+    return tmp_path
+
+
+def test_changed_csaf_files_on_the_first_run_is_everything(tmp_path: Path) -> None:
+    """No saved changes.csv yet (old is empty): every file must be downloaded."""
+    new = {"2026/b.json": "2026-11-14T05:00:00Z", "2025/a.json": "2026-11-14T05:00:00Z"}
+    assert changed_csaf_files(new, {}, tmp_path) == ["2025/a.json", "2026/b.json"]  # sorted
+
+
+def test_changed_csaf_files_with_nothing_changed_is_empty(tmp_path: Path) -> None:
+    """Same paths, same times, all files there: nothing to download."""
+    new = {"2026/a.json": "2026-11-14T05:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json"])
+    assert changed_csaf_files(new, dict(new), folder) == []
+
+
+def test_changed_csaf_files_finds_a_new_advisory(tmp_path: Path) -> None:
+    """A path that old doesn't have."""
+    old = {"2026/a.json": "2026-11-14T05:00:00Z"}
+    new = {"2026/a.json": "2026-11-14T05:00:00Z", "2026/b.json": "2026-12-02T12:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json"])
+    assert changed_csaf_files(new, old, folder) == ["2026/b.json"]
+
+
+def test_changed_csaf_files_finds_a_revised_advisory(tmp_path: Path) -> None:
+    """A later time than in old: Cisco revised it."""
+    old = {"2026/a.json": "2026-11-14T05:00:00Z"}
+    new = {"2026/a.json": "2026-12-02T12:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json"])
+    assert changed_csaf_files(new, old, folder) == ["2026/a.json"]
+
+
+def test_changed_csaf_files_also_finds_an_earlier_time(tmp_path: Path) -> None:
+    """Any other time counts, not only a later one: our copy isn't Cisco's current one."""
+    old = {"2026/a.json": "2026-12-02T12:00:00Z"}
+    new = {"2026/a.json": "2026-11-14T05:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json"])
+    assert changed_csaf_files(new, old, folder) == ["2026/a.json"]
+
+
+def test_changed_csaf_files_finds_a_missing_local_file(tmp_path: Path) -> None:
+    """Same time as in old, but the file was deleted from csaf/: download it again."""
+    new = {"2026/a.json": "2026-11-14T05:00:00Z", "2026/b.json": "2026-11-14T05:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json"])  # b.json is gone
+    assert changed_csaf_files(new, dict(new), folder) == ["2026/b.json"]
+
+
+def test_changed_csaf_files_leaves_a_path_only_in_old_alone(tmp_path: Path) -> None:
+    """Gone from Cisco's list: not downloaded, no error, and its local file isn't touched."""
+    old = {"2026/a.json": "2026-11-14T05:00:00Z", "2026/gone.json": "2026-11-14T05:00:00Z"}
+    new = {"2026/a.json": "2026-11-14T05:00:00Z"}
+    folder = csaf_folder_with(tmp_path, ["2026/a.json", "2026/gone.json"])
+    assert changed_csaf_files(new, old, folder) == []
+    assert (folder / "csaf" / "2026" / "gone.json").is_file()

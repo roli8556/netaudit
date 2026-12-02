@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 647 passed.
+  Expected: 654 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -94,7 +94,7 @@ Update this section in the commit of every step.
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
   2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
-     V4d and V4b done, next V4c.
+     V4d, V4b and V4c done, next V4e.
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -162,7 +162,7 @@ Update this section in the commit of every step.
   [ ] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
       urllib (standard library, no new dependency), fixed https base URL, paths from changes.csv checked before
       use (path traversal), each file through a .tmp, our copy of changes.csv saved last (an interrupted run
-      just continues next time). No hash check (decided by me). Steps: V4b read_changes, V4c changed_files,
+      just continues next time). No hash check (decided by me). Steps: V4b read_changes, V4c changed_csaf_files,
       V4d download_csaf, V4e update_advisories.
       [x] V4a: changes.csv verified (2026-12-02), sample in tests/samples/csaf/changes.csv. `year/name.json,time`,
       no header or quotes, ASCII, \n, no line break at the end, UTC times. 2898 lines, no duplicate paths.
@@ -177,6 +177,9 @@ Update this section in the commit of every step.
       repeated path is skipped and returned (decided by me, instead of refusing the whole file), more than
       MAX_BAD_LINES (10) is a ValueError. The minimum line count (MIN_CHANGES_LINES, 2000) is checked in V4e
       (decided by me), not in read_changes. Times stay text: one fixed UTC shape, so text order = time order.
+      [x] V4c: changed_csaf_files(new, old, folder) -> sorted paths in new that are not in old, have another
+      time (!=, not >: an earlier time counts too), or whose file is missing from folder/"csaf" (decided by me:
+      always download missing files, judged from the new changes.csv). A path only in old is left alone.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
