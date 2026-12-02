@@ -1,14 +1,26 @@
 """Tests for netaudit/advisories.py, with real Cisco advisories saved in tests/samples/csaf/ (see its README)."""
 
+import http.client
 import json
 import shutil
+import urllib.error
+import urllib.request
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from netaudit.advisories import Advisory, build_index, read_advisory
+from netaudit.advisories import (
+    CSAF_URL,
+    DOWNLOAD_TIMEOUT,
+    MAX_DOWNLOAD_SIZE,
+    Advisory,
+    build_index,
+    download_csaf,
+    download_csaf,
+    read_advisory,
+)
 
 CSAF_SAMPLES = Path(__file__).parent / "samples" / "csaf"
 
@@ -126,3 +138,86 @@ def test_build_index_with_no_advisories(tmp_path: Path) -> None:
     assert build_index(tmp_path) == []
     index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
     assert index["advisories"] == []
+
+
+class FakeResponse:
+    """Stands in for what urlopen returns: a context manager with url, length and read(amount)."""
+
+    def __init__(self, data: bytes, url: str = CSAF_URL + "changes.csv", length: int | None = None) -> None:
+        self.data = data
+        self.url = url  # where the file really came from, after any redirects
+        self.length = length  # bytes the server promised but didn't send (None = it didn't say)
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self, amount: int) -> bytes:
+        return self.data[:amount]
+
+
+def use_fake_urlopen(monkeypatch: pytest.MonkeyPatch, answer: FakeResponse | Exception) -> list[tuple[str, int]]:
+    """Replace urlopen for one test: it returns answer, or raises it if it is an error.
+
+    Returns a list that gets (url, timeout) for every call, so a test can check what was asked for."""
+    calls = []
+
+    def fake_urlopen(url: str, timeout: int) -> FakeResponse:
+        calls.append((url, timeout))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return calls
+
+
+def test_download_csaf_returns_the_bytes_from_the_csaf_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The path is added to CSAF_URL, with the timeout, and the file's bytes come back."""
+    calls = use_fake_urlopen(monkeypatch, FakeResponse(b"2026/a.json,2026-11-14T05:47:04Z"))
+    assert download_csaf("changes.csv") == b"2026/a.json,2026-11-14T05:47:04Z"
+    assert calls == [(CSAF_URL + "changes.csv", DOWNLOAD_TIMEOUT)]
+
+
+def test_download_refuses_a_redirect_away_from_the_csaf_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A redirect to plain http (or anywhere else) is an OSError naming where it went."""
+    use_fake_urlopen(monkeypatch, FakeResponse(b"data", url="http://www.cisco.com/.well-known/csaf/changes.csv"))
+    with pytest.raises(OSError, match="redirected to http://"):
+        download_csaf("changes.csv")
+
+
+def test_download_accepts_exactly_the_maximum_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MAX_DOWNLOAD_SIZE bytes is still allowed."""
+    use_fake_urlopen(monkeypatch, FakeResponse(b"x" * MAX_DOWNLOAD_SIZE))
+    assert len(download_csaf("changes.csv")) == MAX_DOWNLOAD_SIZE
+
+
+def test_download_refuses_one_byte_more_than_the_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file larger than MAX_DOWNLOAD_SIZE is an OSError, even though only MAX + 1 bytes were read."""
+    use_fake_urlopen(monkeypatch, FakeResponse(b"x" * (MAX_DOWNLOAD_SIZE + 1)))
+    with pytest.raises(OSError, match="larger than"):
+        download_csaf("changes.csv")
+
+
+def test_download_notices_a_cut_off_file_with_a_content_length(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server promised 100 bytes and sent 10: read() gives no error, so length (90 left) must be checked."""
+    use_fake_urlopen(monkeypatch, FakeResponse(b"0123456789", length=90))
+    with pytest.raises(OSError, match="cut off: 90 bytes missing"):
+        download_csaf("changes.csv")
+
+
+def test_download_turns_a_cut_off_chunked_file_into_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IncompleteRead isn't an OSError, so download converts it: callers only catch OSError."""
+    use_fake_urlopen(monkeypatch, http.client.IncompleteRead(b"0123"))
+    with pytest.raises(OSError, match="was cut off"):
+        download_csaf("changes.csv")
+
+
+def test_download_lets_an_http_error_through_as_os_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 403 (as Cisco answers some User-Agents) is an HTTPError, which already is an OSError."""
+    error = urllib.error.HTTPError(CSAF_URL + "changes.csv", 403, "Forbidden", None, None)  # type: ignore[arg-type]
+    use_fake_urlopen(monkeypatch, error)
+    with pytest.raises(OSError, match="403"):
+        download_csaf("changes.csv")

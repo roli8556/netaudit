@@ -3,13 +3,20 @@
 Nothing about the network is ever sent anywhere: the files are the same public download for everyone.
 They are kept in a shared folder, not in a project: the data is public and the same for every project."""
 
+import http.client
 import json
+import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 SHARED_FOLDER = Path.home() / ".netaudit"
 ADVISORIES_FOLDER = SHARED_FOLDER / "advisories"
+
+# Cisco's public CSAF folder: the only place netaudit downloads from. Fixed here, never from a project or the user.
+CSAF_URL = "https://www.cisco.com/.well-known/csaf/"
+DOWNLOAD_TIMEOUT = 30  # seconds without an answer before giving up
+MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024  # 20 MB: the largest advisory today is well under 1 MB
 
 
 @dataclass
@@ -109,3 +116,27 @@ def build_index(folder: Path) -> list[Path]:
     temp_path.write_text(json.dumps(index, indent=2), encoding="utf-8")
     temp_path.replace(folder / "index.json")
     return skipped
+
+
+def download_csaf(path: str) -> bytes:
+    """Download one file from Cisco's CSAF folder, e.g. "changes.csv" or "2026/cisco-sa-....json".
+
+    path must already be checked (read_changes does that): it is added to CSAF_URL as it is.
+    Raises OSError for every failure: no network, an HTTP error (403, 404), a timeout, a redirect away
+    from CSAF_URL, a file larger than MAX_DOWNLOAD_SIZE, or a download cut off halfway."""
+    url = CSAF_URL + path
+    try:
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+            # urlopen follows redirects by itself: only accept a file that really came from CSAF_URL
+            if not response.url.startswith(CSAF_URL):
+                raise OSError(f"{url} was redirected to {response.url}")
+            data = response.read(MAX_DOWNLOAD_SIZE + 1)  # one byte more than allowed, to notice a larger file
+            if len(data) > MAX_DOWNLOAD_SIZE:
+                raise OSError(f"{url} is larger than {MAX_DOWNLOAD_SIZE} bytes")
+            # With a Content-Length, a cut-off read returns the bytes it got without an error,
+            # but response.length still counts the bytes that never came
+            if response.length:
+                raise OSError(f"{url} was cut off: {response.length} bytes missing")
+    except http.client.IncompleteRead as error:  # a cut-off chunked download (what Cisco sends): not an OSError
+        raise OSError(f"{url} was cut off") from error
+    return data

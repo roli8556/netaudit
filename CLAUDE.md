@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 619 passed.
+  Expected: 626 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -94,7 +94,7 @@ Update this section in the commit of every step.
      the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
      asdict, the .tmp write). I understood WHAT it does, not yet every line.
   2. V4: downloading (changes.csv, then only what changed), netaudit's first internet access. Planned, V4a done,
-     next V4b.
+     V4d done, next V4b.
   3. V5: the rule check_known_vulnerabilities, using index.json. Then V6 menu.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -163,11 +163,19 @@ Update this section in the commit of every step.
       urllib (standard library, no new dependency), fixed https base URL, paths from changes.csv checked before
       use (path traversal), each file through a .tmp, our copy of changes.csv saved last (an interrupted run
       just continues next time). No hash check (decided by me). Steps: V4b read_changes, V4c changed_files,
-      V4d download, V4e update_advisories.
+      V4d download_csaf, V4e update_advisories.
       [x] V4a: changes.csv verified (2026-12-02), sample in tests/samples/csaf/changes.csv. `year/name.json,time`,
       no header or quotes, ASCII, \n, no line break at the end, UTC times. 2898 lines, no duplicate paths.
       Names can hold `.` and `_`, and 2 don't start with `cisco-sa-`. Not strictly sorted: compare every line.
       A User-Agent of "netaudit" gets 403 Access Denied, urllib's default works: keep the default.
+      [x] V4d (done before V4b, decided by me): `download_csaf(path) -> bytes`, CSAF_URL + path, DOWNLOAD_TIMEOUT 30,
+      MAX_DOWNLOAD_SIZE 20 MB (reads MAX + 1 to notice more). A redirect away from CSAF_URL is refused.
+      Every failure is OSError. Verified: read(n) returns a cut-off file without an error (then
+      response.length > 0), and Cisco sends chunked, where a cut-off raises IncompleteRead (not an OSError,
+      converted). Tests replace urlopen with monkeypatch and a FakeResponse, never the internet.
+      [ ] V4b (agreed): read_changes(text) -> (changes, bad_lines). A bad line is skipped and returned, more
+      than MAX_BAD_LINES (10) is a ValueError. The minimum line count (MIN_CHANGES_LINES, 2000) is checked
+      in V4e (decided by me), not in read_changes.
   [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
@@ -243,7 +251,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
 - `netaudit/advisories.py`: SHARED_FOLDER and ADVISORIES_FOLDER (in the user's home folder), Advisory and
-  read_advisory (one Cisco CSAF file -> what netaudit needs from it).
+  read_advisory (one Cisco CSAF file -> what netaudit needs from it), build_index, and download_csaf (one file
+  from Cisco's CSAF folder, CSAF_URL).
 - `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
