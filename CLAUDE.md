@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 695 passed.
+  Expected: 701 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -91,8 +91,8 @@ Update this section in the commit of every step.
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
-  2. V6a: split update_advisories into check_advisories (download changes.csv, compare, write nothing) and
-     update_advisories(folder, check) (download what the check found). V6b: at program start, check and ask.
+  2. V6a done (check_advisories + update_advisories, AdvisoryChanges). Next V6b: at program start, check and
+     show how many files are missing, ask to download. DOWNLOAD_TIMEOUT goes down to 15 s then (decided by me).
   3. V4 not yet run for real against Cisco (~2900 downloads the first time).
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
@@ -177,7 +177,7 @@ Update this section in the commit of every step.
       [x] V4c: changed_csaf_files(new, old, folder) -> sorted paths in new that are not in old, have another
       time (!=, not >: an earlier time counts too), or whose file is missing from folder/"csaf" (decided by me:
       always download missing files, judged from the new changes.csv). A path only in old is left alone.
-      [x] V4e1: update_advisories(folder) -> UpdateResult(downloaded, bad_lines, skipped). changes.csv must be
+      [x] V4e1: update_advisories(folder) -> UpdateResult(downloaded, bad_lines, skipped) (split in V6a). changes.csv must be
       ASCII and list at least MIN_CHANGES_LINES (2000), checked before anything is written. A damaged saved
       copy counts as none (download everything once). Each file through a .tmp, our copy saved as Cisco's
       exact bytes, then build_index. Stops at the first failed download.
@@ -198,6 +198,14 @@ Update this section in the commit of every step.
       loads the index once for all hosts. After a scan the menu says when there is no advisory data.
       Tests point ADVISORIES_FOLDER at tmp_path with monkeypatch, never the real ~/.netaudit.
   [ ] V6: menu: Update advisory data, Import advisory data.
+      [x] V6a: update_advisories split in two (decided by me). check_advisories(folder) -> AdvisoryChanges
+      (changes_data, paths, bad_lines, skipped=None): downloads changes.csv only, writes nothing.
+      update_advisories(folder, changes) -> None: downloads changes.paths, saves changes.changes_data as our copy
+      (never downloads changes.csv again: the list the user said yes to is used), sets changes.skipped.
+      One class for both halves (decided by me, UpdateResult removed): downloaded = len(changes.paths).
+      [ ] V6b: at program start (decided by me: the data is shared, not per project), check and ask. A failed
+      check prints one line and netaudit carries on. DOWNLOAD_TIMEOUT 30 -> 15 s (decided by me).
+      Also offer the update when nothing is missing but index.json is.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
@@ -271,8 +279,9 @@ Order: A, C, D (structure), then B (encryption), then E.
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
 - `netaudit/advisories.py`: SHARED_FOLDER and ADVISORIES_FOLDER (in the user's home folder), Advisory and
-  read_advisory (one Cisco CSAF file -> what netaudit needs from it), build_index, and download_csaf (one file
-  from Cisco's CSAF folder, CSAF_URL).
+  read_advisory (one Cisco CSAF file -> what netaudit needs from it), build_index, load_index, download_csaf
+  (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
+  check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).

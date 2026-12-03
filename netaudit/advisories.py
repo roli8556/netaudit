@@ -7,7 +7,7 @@ import http.client
 import json
 import re
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -215,32 +215,30 @@ def changed_csaf_files(new: dict[str, str], old: dict[str, str], folder: Path) -
 
 
 @dataclass
-class UpdateResult:
-    """What update_advisories did, for the menu to report."""
+class AdvisoryChanges:
+    """One advisory update: what check_advisories found, then what update_advisories did with it.
 
-    downloaded: int  # advisory files downloaded this time
+    update_advisories saves changes_data as our copy, so the list the user said yes to is the one used."""
+
+    changes_data: bytes = field(repr=False)  # Cisco's changes.csv, exact bytes (~300 kB: kept out of repr)
+    paths: list[str]  # advisory files to download: new, revised or missing locally (from changed_csaf_files)
     bad_lines: list[str]  # lines of Cisco's changes.csv that were left out (see read_changes)
-    skipped: list[Path]  # advisory files build_index couldn't read
+    skipped: list[Path] | None = None  # files build_index couldn't read; None = update_advisories hasn't run
 
 
-def update_advisories(folder: Path) -> UpdateResult:
-    """Bring folder up to date with Cisco's CSAF folder: download what changed, then rebuild index.json.
+def check_advisories(folder: Path) -> AdvisoryChanges:
+    """Download Cisco's changes.csv and compare it with our saved copy and the files in folder. Writes nothing.
 
-    folder gets csaf/<year>/<file>.json (the advisories), changes.csv (our copy of Cisco's, to see what
-    changed next time) and index.json. Outdated files are deleted and our copy is saved BEFORE downloading:
-    from then on, a file on disk is up to date and a missing one still has to be downloaded. So a run that
-    stops halfway (an error, Ctrl+C, even a power cut) continues next time, through the missing-file check
-    in changed_csaf_files. index.json is only rebuilt after every download worked, so until then the
-    previous complete index stays in use.
-    Raises OSError if a download or a write fails (the run stops there), and ValueError if Cisco's
-    changes.csv isn't usable: not ASCII, more than MAX_BAD_LINES bad lines, or fewer than MIN_CHANGES_LINES."""
+    One request to Cisco (changes.csv), the same for everyone. A damaged saved copy counts as none, so then
+    every advisory is to be downloaded once more, rather than be stuck for good.
+    Raises OSError if the download fails, and ValueError if Cisco's changes.csv isn't usable: not ASCII,
+    more than MAX_BAD_LINES bad lines, or fewer than MIN_CHANGES_LINES."""
     changes_data = download_csaf("changes.csv")
     text = changes_data.decode("ascii")  # UnicodeDecodeError, a ValueError, if it isn't plain ASCII
     new, bad_lines = read_changes(text)
     if len(new) < MIN_CHANGES_LINES:
         raise ValueError(f"changes.csv lists only {len(new)} advisories, at least {MIN_CHANGES_LINES} expected")
 
-    folder.mkdir(parents=True, exist_ok=True)
     saved_path = folder / "changes.csv"
     old = {}  # first run: no saved copy yet, so everything is new
     if saved_path.is_file():
@@ -250,16 +248,32 @@ def update_advisories(folder: Path) -> UpdateResult:
             old = {}
 
     paths = changed_csaf_files(new, old, folder)
+    return AdvisoryChanges(changes_data=changes_data, paths=paths, bad_lines=bad_lines)
+
+
+def update_advisories(folder: Path, changes: AdvisoryChanges) -> None:
+    """Download changes.paths, save changes.changes_data as our copy, rebuild index.json and set changes.skipped.
+
+    changes comes from check_advisories(folder), on the same folder. changes.csv isn't downloaded again.
+    folder gets csaf/<year>/<file>.json (the advisories), changes.csv (our copy of Cisco's, to see what
+    changed next time) and index.json. Outdated files are deleted and our copy is saved BEFORE downloading:
+    from then on, a file on disk is up to date and a missing one still has to be downloaded. So a run that
+    stops halfway (an error, Ctrl+C, even a power cut) continues next time, through the missing-file check
+    in changed_csaf_files. index.json is only rebuilt after every download worked, so until then the
+    previous complete index stays in use. With no paths, it only saves our copy and rebuilds the index.
+    Raises OSError if a download or a write fails (the run stops there)."""
+    folder.mkdir(parents=True, exist_ok=True)
     # path was checked by read_changes: folder / "csaf" / path always stays inside folder/"csaf"
-    for path in paths:  # a revised advisory: delete our outdated version, so missing = still to download
+    for path in changes.paths:  # a revised advisory: delete our outdated version, so missing = still to download
         (folder / "csaf" / path).unlink(missing_ok=True)
 
     # Save Cisco's changes.csv as our copy now, before downloading (through a .tmp, as below)
+    saved_path = folder / "changes.csv"
     temp_saved = folder / "changes.csv.tmp"
-    temp_saved.write_bytes(changes_data)
+    temp_saved.write_bytes(changes.changes_data)
     temp_saved.replace(saved_path)
 
-    for path in paths:
+    for path in changes.paths:
         data = download_csaf(path)
         file = folder / "csaf" / path
         file.parent.mkdir(parents=True, exist_ok=True)  # the year folder, e.g. csaf/2026
@@ -267,5 +281,4 @@ def update_advisories(folder: Path) -> UpdateResult:
         temp_file.write_bytes(data)
         temp_file.replace(file)
 
-    skipped = build_index(folder)  # only reached when every download worked
-    return UpdateResult(downloaded=len(paths), bad_lines=bad_lines, skipped=skipped)
+    changes.skipped = build_index(folder)  # only reached when every download worked
