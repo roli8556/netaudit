@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 701 passed.
+  Expected: 711 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -91,9 +91,11 @@ Update this section in the commit of every step.
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
-  2. V6a done (check_advisories + update_advisories, AdvisoryChanges). Next V6b: at program start, check and
-     show how many files are missing, ask to download. DOWNLOAD_TIMEOUT goes down to 15 s then (decided by me).
-  3. V4 not yet run for real against Cisco (~2900 downloads the first time).
+  2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
+     Next: try it for real (the first run downloads ~2900 files). Then maybe V6c progress output, and decide
+     what Ctrl+C during the download should do (now it closes netaudit; the download resumes next start).
+     Ideas not built (declined for now by me): "up to date" message, rebuild offer when only index.json is
+     missing, catching a failed download in advisory_menu, counting bad lines and skipped files.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -203,9 +205,10 @@ Update this section in the commit of every step.
       update_advisories(folder, changes) -> None: downloads changes.paths, saves changes.changes_data as our copy
       (never downloads changes.csv again: the list the user said yes to is used), sets changes.skipped.
       One class for both halves (decided by me, UpdateResult removed): downloaded = len(changes.paths).
-      [ ] V6b: at program start (decided by me: the data is shared, not per project), check and ask. A failed
-      check prints one line and netaudit carries on. DOWNLOAD_TIMEOUT 30 -> 15 s (decided by me).
-      Also offer the update when nothing is missing but index.json is.
+      [x] V6b: Menu.advisory_menu (written by me), called once by run() before the start menu (decided by me:
+      the data is shared, not per project). Shows how many are out of date, asks [y/N], y updates. A failed
+      check or download goes to run(), which prints one line and carries on. DOWNLOAD_TIMEOUT 30 -> 15 s.
+      test_menu.py: autouse fixture fake_cisco replaces check_advisories/update_advisories, never the internet.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).

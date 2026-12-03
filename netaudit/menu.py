@@ -6,7 +6,7 @@ from enum import Enum
 from getpass import getpass
 from pathlib import Path
 
-from netaudit.advisories import ADVISORIES_FOLDER
+from netaudit.advisories import ADVISORIES_FOLDER, check_advisories, load_index, update_advisories
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
@@ -32,10 +32,15 @@ class Menu:
         self.project: Project | None = None  # the open project, None in the start menu
 
     def run(self) -> None:
-        """Show the start menu until the user exits.
+        """Check the advisory data once, then show the start menu until the user exits.
 
+        A failed advisory check is shown as an error and netaudit carries on without it.
         A ValueError or OSError from an action is shown as an error, and the menu is shown again."""
         print("netaudit")
+        try:
+            self.advisory_menu()
+        except (ValueError, OSError) as error:  # e.g. no internet: the rest of netaudit still works
+            print(f"Loading/Downloading advisory data failed: {error}", file=sys.stderr)
         while True:
             try:
                 keep_going = self.start_menu()
@@ -274,6 +279,31 @@ class Menu:
                 return
             else:
                 print("Please type 1, 2, 3, 4, 5, 6 or q.", file=sys.stderr)
+
+    def advisory_menu(self) -> None:
+        """Check Cisco's advisory data and offer to update what is out of date. Runs once, at program start.
+
+        Nothing is downloaded unless the user answers y.
+        Raises OSError if the check or a download fails, and ValueError if Cisco's changes.csv or our
+        index.json is damaged (run shows both)."""
+        advisory_changes = check_advisories(ADVISORIES_FOLDER)
+        if len(advisory_changes.paths) > 0:
+            print(f"{len(advisory_changes.paths)} Cisco advisories out of date.")
+            choice = input("Update them now? [y/N]: ").strip().lower()
+            if choice == "y":
+                update_advisories(ADVISORIES_FOLDER, advisory_changes)
+                advisory_count = len(load_index(ADVISORIES_FOLDER))
+                print(f"{advisory_count} Cisco advisories up to date.")
+                return
+            if choice not in ("", "n"):
+                print(f"{choice!r} is not y or n. Advisory data not updated.", file=sys.stderr)
+            else:
+                print("Advisory data not updated.")
+                advisories = load_index(ADVISORIES_FOLDER)
+                if advisories is None:
+                    print("No advisory data yet: known vulnerabilities can't be checked.")
+                else:
+                    print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
 
     def choose_from_enum(self, title: str, enum_class: type[Enum]) -> Enum | None:
         """Print the members of enum_class numbered from 1 and return the one chosen.

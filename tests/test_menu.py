@@ -8,7 +8,7 @@ import pytest
 import netaudit.menu
 import netaudit.scans.scans
 from conftest import PROJECT_PASSWORD
-from netaudit.advisories import build_index
+from netaudit.advisories import AdvisoryChanges, build_index
 from netaudit.findings import Finding, Severity
 from netaudit.menu import Menu, is_safe_folder_name, make_printable
 from netaudit.host import Host
@@ -62,6 +62,48 @@ def project_password_answer(fast_argon2: None, monkeypatch: pytest.MonkeyPatch) 
     So creating asks it twice and gets the same password, and loading gets the right one.
     fast_argon2 (conftest.py) keeps the projects these tests create fast."""
     monkeypatch.setattr("netaudit.menu.getpass", lambda prompt="": PROJECT_PASSWORD)
+
+
+class FakeCisco:
+    """Stands in for Cisco in every menu test: check_advisories and update_advisories without the internet.
+
+    By default nothing is to download and the folder has an (empty) index.json, so run() asks nothing."""
+
+    def __init__(self, folder: Path) -> None:
+        """Nothing to download, no errors, no calls yet."""
+        self.folder = folder
+        self.changes = AdvisoryChanges(changes_data=b"", paths=[], bad_lines=[])  # what the check finds
+        self.check_error: Exception | None = None  # raised by the check instead of answering
+        self.update_error: Exception | None = None  # raised by the update instead of downloading
+        self.updates: list[AdvisoryChanges] = []  # what each update got
+
+    def check(self, folder: Path) -> AdvisoryChanges:
+        """Return self.changes, as check_advisories would, or raise check_error."""
+        assert folder == self.folder  # the menu must use the advisories folder
+        if self.check_error is not None:
+            raise self.check_error
+        return self.changes
+
+    def update(self, folder: Path, changes: AdvisoryChanges) -> None:
+        """Record the call and build index.json from what is in folder/csaf, or raise update_error."""
+        self.updates.append(changes)
+        if self.update_error is not None:
+            raise self.update_error
+        changes.skipped = build_index(folder)
+
+
+@pytest.fixture(autouse=True)
+def fake_cisco(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> FakeCisco:
+    """Every test here: advisory data in an empty temporary folder with an empty index, never the real
+    ~/.netaudit, and never a download from Cisco. Its own folder, not in tmp_path: many tests check that
+    nothing was created there."""
+    folder = tmp_path_factory.mktemp("advisories")
+    build_index(folder)  # index.json with no advisories
+    cisco = FakeCisco(folder)
+    monkeypatch.setattr(netaudit.menu, "ADVISORIES_FOLDER", folder)
+    monkeypatch.setattr(netaudit.menu, "check_advisories", cisco.check)
+    monkeypatch.setattr(netaudit.menu, "update_advisories", cisco.update)
+    return cisco
 
 
 def test_choosing_exit_ends_the_menu(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1225,3 +1267,114 @@ def test_print_findings_without_findings(capsys: pytest.CaptureFixture[str]) -> 
     """An empty list says so."""
     Menu().print_findings(StaticScan())
     assert "No findings." in capsys.readouterr().out
+
+
+def missing(fake_cisco: FakeCisco, count: int) -> None:
+    """Make the check find count advisory files to download."""
+    paths = []
+    for number in range(count):
+        paths.append(f"2026/cisco-sa-test-{number}.json")
+    fake_cisco.changes = AdvisoryChanges(changes_data=b"", paths=paths, bad_lines=[])
+
+
+def add_sample_advisory(folder: Path) -> None:
+    """Put the real IOS XE sample in folder/csaf, so building the index gives one advisory."""
+    (folder / "csaf" / "2026").mkdir(parents=True)
+    sample = Path(__file__).parent / "samples" / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json"
+    shutil.copy(sample, folder / "csaf" / "2026" / sample.name)
+
+
+def test_advisory_menu_with_nothing_out_of_date_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, fake_cisco: FakeCisco
+) -> None:
+    """Nothing to download: no question, no update."""
+    fake_input(monkeypatch, [])  # any input() would raise StopIteration
+    Menu().advisory_menu()
+    assert fake_cisco.updates == []
+
+
+def test_advisory_menu_updates_on_y(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """Out of date, y: the update gets exactly what the check found, then the count is shown."""
+    missing(fake_cisco, 37)
+    add_sample_advisory(fake_cisco.folder)
+    fake_input(monkeypatch, ["y"])
+    Menu().advisory_menu()
+    out = capsys.readouterr().out
+    assert "37 Cisco advisories out of date." in out
+    assert fake_cisco.updates == [fake_cisco.changes]
+    assert "1 Cisco advisories up to date." in out
+
+
+@pytest.mark.parametrize("answer", ["n", "", "N"])
+def test_advisory_menu_updates_nothing_on_n_or_enter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco, answer: str
+) -> None:
+    """No is the default: nothing is downloaded, and the advisories already there are counted."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, [answer])
+    Menu().advisory_menu()
+    out = capsys.readouterr().out
+    assert fake_cisco.updates == []
+    assert "Advisory data not updated." in out
+    assert "0 Cisco advisories loaded. 3 out of date." in out
+
+
+def test_advisory_menu_first_run_with_n_says_there_is_no_data(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """No index.json yet and the user says no: no crash, the menu says vulnerabilities can't be checked."""
+    (fake_cisco.folder / "index.json").unlink()
+    missing(fake_cisco, 2900)
+    fake_input(monkeypatch, ["n"])
+    Menu().advisory_menu()
+    assert "No advisory data yet: known vulnerabilities can't be checked." in capsys.readouterr().out
+
+
+def test_advisory_menu_with_another_answer_updates_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """An answer that isn't y or n is refused on stderr, and nothing is downloaded."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, ["yes"])
+    Menu().advisory_menu()
+    assert "'yes' is not y or n. Advisory data not updated." in capsys.readouterr().err
+    assert fake_cisco.updates == []
+
+
+def test_run_carries_on_when_an_advisory_download_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """A download fails after y: run shows the error, and the start menu still works."""
+    missing(fake_cisco, 3)
+    fake_cisco.update_error = OSError("timed out")
+    fake_input(monkeypatch, ["y", "q"])
+    Menu().run()
+    captured = capsys.readouterr()
+    assert "Loading/Downloading advisory data failed: timed out" in captured.err
+    assert captured.out.endswith("Bye\n")
+
+
+def test_run_checks_the_advisory_data_once_before_the_start_menu(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check runs at program start only, not every time the start menu comes back."""
+    calls = []
+    monkeypatch.setattr(Menu, "advisory_menu", lambda self: calls.append("check"))
+    fake_input(monkeypatch, ["9", "q"])  # the start menu twice
+    Menu().run()
+    assert calls == ["check"]
+
+
+def test_run_carries_on_when_the_advisory_check_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """No internet: the error is shown once, and the start menu still works."""
+    fake_cisco.check_error = OSError("timed out")
+    fake_input(monkeypatch, ["q"])
+    Menu().run()
+    captured = capsys.readouterr()
+    assert "Loading/Downloading advisory data failed: timed out" in captured.err
+    assert "1. Create project" in captured.out
+    assert captured.out.endswith("Bye\n")

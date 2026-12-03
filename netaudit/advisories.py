@@ -16,7 +16,7 @@ ADVISORIES_FOLDER = SHARED_FOLDER / "advisories"
 
 # Cisco's public CSAF folder: the only place netaudit downloads from. Fixed here, never from a project or the user.
 CSAF_URL = "https://www.cisco.com/.well-known/csaf/"
-DOWNLOAD_TIMEOUT = 30  # seconds without an answer before giving up
+DOWNLOAD_TIMEOUT = 15  # seconds without an answer before giving up (also the wait at start when offline)
 MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024  # 20 MB: the largest advisory today is well under 1 MB
 
 # One line of changes.csv: "2026/cisco-sa-iosxe-tls-dos-tvgldezl.json,2026-11-14T05:47:04Z".
