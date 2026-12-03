@@ -2,6 +2,8 @@
 
 A rule never connects, parses or prints. An empty list means the rule found nothing."""
 
+from datetime import datetime
+
 from netaudit.advisories import Advisory
 from netaudit.findings import Finding, Severity
 from netaudit.parsers import ParseShowVersion
@@ -10,6 +12,11 @@ from netaudit.parsers import ParseShowVersion
 UPTIME_LOW_DAYS = 182  # about 6 months
 UPTIME_MEDIUM_DAYS = 365  # 1 year
 UPTIME_HIGH_DAYS = 2 * 365  # 2 years
+
+# Software age limits for check_software_age, in days since the IOS image was compiled (decided by me).
+SOFTWARE_AGE_LOW_DAYS = 365  # 1 year
+SOFTWARE_AGE_MEDIUM_DAYS = 2 * 365  # 2 years
+SOFTWARE_AGE_HIGH_DAYS = 3 * 365  # 3 years
 
 # Cisco's severity word in an advisory -> ours. CRITICAL counts as HIGH (decided: Severity stays as it is).
 # Anything else, or no score at all, is MEDIUM (see check_known_vulnerabilities).
@@ -80,6 +87,39 @@ def check_uptime(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
     ]
 
 
+def check_software_age(host_ip: str, facts: ParseShowVersion, now: datetime) -> list[Finding]:
+    """Old software misses fixes, also for vulnerabilities that aren't in Cisco's advisories (e.g. releases
+    past their end of life). Judged by when the IOS image was compiled ("Compiled ..." in show version).
+
+    now is passed in (run_rules gives datetime.now()), so tests can use a fixed date. Older than 1 year is LOW,
+    2 years MEDIUM, 3 years HIGH. An unknown date, or one after now (a wrong clock), gives no finding."""
+    if facts.compiled is None:
+        return []
+    days = (now - facts.compiled).days  # datetime - datetime is a timedelta; negative if compiled is after now
+    # From the highest limit down: the first that is passed decides the severity
+    if days > SOFTWARE_AGE_HIGH_DAYS:
+        severity = Severity.HIGH
+    elif days > SOFTWARE_AGE_MEDIUM_DAYS:
+        severity = Severity.MEDIUM
+    elif days > SOFTWARE_AGE_LOW_DAYS:
+        severity = Severity.LOW
+    else:
+        return []
+    version = facts.version if facts.version is not None else "(unknown version)"
+    return [
+        Finding(
+            rule="software-age",
+            host_ip=host_ip,
+            severity=severity,
+            problem=f"IOS {version} was compiled on {facts.compiled:%Y-%m-%d}, {days} days ago: old software "
+            "misses fixes, also for problems Cisco no longer publishes advisories for.",
+            fix="Check Cisco's end-of-life notices for this release, and upgrade to a current recommended release "
+            "in a maintenance window.",
+            origin_command="show version",
+        )
+    ]
+
+
 def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisories: list[Advisory]) -> list[Finding]:
     """One finding for every Cisco advisory that lists the device's exact IOS version.
 
@@ -137,17 +177,21 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
     return findings
 
 
-def run_rules(host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None) -> list[Finding]:
+def run_rules(
+    host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None, now: datetime
+) -> list[Finding]:
     """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
     Runs all the rule check functions
     outputs maps a command to the device's raw output; failed commands must already be left out.
     advisories comes from load_index, loaded once by the caller for all hosts. None = no advisory data
-    downloaded yet: then check_known_vulnerabilities doesn't run."""
+    downloaded yet: then check_known_vulnerabilities doesn't run.
+    now is the time rules compare dates with (StaticScan.check gives datetime.now(), tests a fixed one)."""
     findings = []
     if "show version" in outputs: # All rules that need show version.
         facts = ParseShowVersion(outputs["show version"])
         findings.extend(check_config_register(host_ip, facts))
         findings.extend(check_uptime(host_ip, facts))
+        findings.extend(check_software_age(host_ip, facts, now))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, facts, advisories))
     return findings

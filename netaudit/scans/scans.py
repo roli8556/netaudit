@@ -80,12 +80,13 @@ class StaticScan(Scan):
         Raises OSError if index.json can't be read, and ValueError if it is damaged."""
         self.findings = []
         advisories = load_index(ADVISORIES_FOLDER)  # None = no advisory data yet
+        now = datetime.now()  # one time for all hosts, so they are judged alike
         for ip, host_outputs in self.outputs.items():
             # A failed command's output is our COMMAND_FAILED text, not the device's: nothing to check there
             usable = {
                 command: output for command, output in host_outputs.items() if not output.startswith(COMMAND_FAILED)
             }
-            self.findings.extend(run_rules(ip, usable, advisories))
+            self.findings.extend(run_rules(ip, usable, advisories, now))
 
     def collect(self, connection: Connection) -> None:
         """Collect everything with all collect_* methods for one host, storing the outputs under the host's IP.
