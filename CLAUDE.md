@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 711 passed.
+  Expected: 720 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -92,8 +92,9 @@ Update this section in the commit of every step.
 - Next session, in this order:
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
-     Next: try it for real (the first run downloads ~2900 files). Then maybe V6c progress output, and decide
-     what Ctrl+C during the download should do (now it closes netaudit; the download resumes next start).
+     V6c done: progress every 100 files. Next: finish the first real download (~2900 files, started
+     2026-12-03), then decide what Ctrl+C during the download should do (now it closes netaudit; the download
+     resumes next start). Faster downloads (threads or keep-alive) considered, not needed: one-time cost.
      Ideas not built (declined for now by me): "up to date" message, rebuild offer when only index.json is
      missing, catching a failed download in advisory_menu, counting bad lines and skipped files.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
@@ -209,6 +210,9 @@ Update this section in the commit of every step.
       the data is shared, not per project). Shows how many are out of date, asks [y/N], y updates. A failed
       check or download goes to run(), which prints one line and carries on. DOWNLOAD_TIMEOUT 30 -> 15 s.
       test_menu.py: autouse fixture fake_cisco replaces check_advisories/update_advisories, never the internet.
+      [x] V6c: update_advisories(folder, changes, progress=None) calls progress(done, total) after each saved
+      file (DownloadProgress, like ConfirmHostKey). Menu.show_download_progress prints every PROGRESS_EVERY (100)
+      files and the last (decided by me): the menu decides what to show, advisories.py never prints.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).

@@ -532,6 +532,33 @@ def test_update_advisories_first_run_downloads_everything(tmp_path: Path, monkey
     assert list(tmp_path.rglob("*.tmp")) == []
 
 
+def test_update_advisories_reports_progress_after_each_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """progress gets (done, total) after every downloaded file."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    calls = []
+
+    def record(done: int, total: int) -> None:
+        calls.append((done, total))
+
+    update_advisories(tmp_path, check_advisories(tmp_path), progress=record)
+    assert calls == [(1, 2), (2, 2)]
+
+
+def test_update_advisories_with_nothing_to_download_reports_no_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No files to download: progress is never called."""
+    fake_cisco(monkeypatch, TWO_CHANGES)
+    check_and_update(tmp_path)
+    calls = []
+
+    def record(done: int, total: int) -> None:
+        calls.append((done, total))
+
+    update_advisories(tmp_path, check_advisories(tmp_path), progress=record)
+    assert calls == []
+
+
 def test_update_advisories_uses_the_changes_csv_of_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cisco's changes.csv changes between the check and the update: the update doesn't download it again,
     it downloads what the check found and saves the check's copy."""

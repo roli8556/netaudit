@@ -76,6 +76,7 @@ class FakeCisco:
         self.check_error: Exception | None = None  # raised by the check instead of answering
         self.update_error: Exception | None = None  # raised by the update instead of downloading
         self.updates: list[AdvisoryChanges] = []  # what each update got
+        self.progress: object = None  # the progress function the last update got
 
     def check(self, folder: Path) -> AdvisoryChanges:
         """Return self.changes, as check_advisories would, or raise check_error."""
@@ -84,9 +85,10 @@ class FakeCisco:
             raise self.check_error
         return self.changes
 
-    def update(self, folder: Path, changes: AdvisoryChanges) -> None:
+    def update(self, folder: Path, changes: AdvisoryChanges, progress: object = None) -> None:
         """Record the call and build index.json from what is in folder/csaf, or raise update_error."""
         self.updates.append(changes)
+        self.progress = progress  # the progress function the menu passed
         if self.update_error is not None:
             raise self.update_error
         changes.skipped = build_index(folder)
@@ -1354,6 +1356,27 @@ def test_run_carries_on_when_an_advisory_download_fails(
     captured = capsys.readouterr()
     assert "Loading/Downloading advisory data failed: timed out" in captured.err
     assert captured.out.endswith("Bye\n")
+
+
+def test_advisory_menu_passes_its_progress_function(monkeypatch: pytest.MonkeyPatch, fake_cisco: FakeCisco) -> None:
+    """On y, update_advisories gets the menu's show_download_progress, so the download shows progress."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, ["y"])
+    menu = Menu()
+    menu.advisory_menu()
+    assert fake_cisco.progress == menu.show_download_progress
+
+
+@pytest.mark.parametrize(
+    ("done", "total", "printed"),
+    [(1, 250, False), (100, 250, True), (199, 250, False), (200, 250, True), (250, 250, True), (37, 37, True)],
+)
+def test_show_download_progress_prints_every_100th_and_the_last(
+    capsys: pytest.CaptureFixture[str], done: int, total: int, printed: bool
+) -> None:
+    """Only every PROGRESS_EVERY files and the last file print a line."""
+    Menu().show_download_progress(done, total)
+    assert (f"Downloaded {done}/{total} advisory files." in capsys.readouterr().out) == printed
 
 
 def test_run_checks_the_advisory_data_once_before_the_start_menu(

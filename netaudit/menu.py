@@ -18,6 +18,9 @@ MIN_PASSWORD_LENGTH = 12
 # Rows per page in print_as_pages.
 PAGE_SIZE = 20
 
+# Print the advisory download progress every this many files (and at the last one).
+PROGRESS_EVERY = 100
+
 # Names Windows reserves for devices: a folder can't have them, whatever the case.
 WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"COM{n}" for n in range(1, 10)} | {
     f"LPT{n}" for n in range(1, 10)
@@ -291,7 +294,8 @@ class Menu:
             print(f"{len(advisory_changes.paths)} Cisco advisories out of date.")
             choice = input("Update them now? [y/N]: ").strip().lower()
             if choice == "y":
-                update_advisories(ADVISORIES_FOLDER, advisory_changes)
+                print("Downloading and updating the advisories... This may take a while.")
+                update_advisories(ADVISORIES_FOLDER, advisory_changes, progress=self.show_download_progress)
                 advisory_count = len(load_index(ADVISORIES_FOLDER))
                 print(f"{advisory_count} Cisco advisories up to date.")
                 return
@@ -304,6 +308,13 @@ class Menu:
                     print("No advisory data yet: known vulnerabilities can't be checked.")
                 else:
                     print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
+
+    def show_download_progress(self, done: int, total: int) -> None:
+        """Print download progress every PROGRESS_EVERY files, and at the last one.
+
+        Passed to update_advisories as its progress function."""
+        if done % PROGRESS_EVERY == 0 or done == total:
+            print(f"Downloaded {done}/{total} advisory files.")
 
     def choose_from_enum(self, title: str, enum_class: type[Enum]) -> Enum | None:
         """Print the members of enum_class numbered from 1 and return the one chosen.

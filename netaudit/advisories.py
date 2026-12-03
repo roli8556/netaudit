@@ -7,6 +7,7 @@ import http.client
 import json
 import re
 import urllib.request
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,9 @@ MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024  # 20 MB: the largest advisory today is wel
 CHANGES_LINE = re.compile(r"(\d{4}/[a-z0-9][a-z0-9._-]*\.json),(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 MAX_BAD_LINES = 10  # more bad lines than this: the file isn't changes.csv (e.g. an error page), use none of it
 MIN_CHANGES_LINES = 2000  # fewer advisories listed than this (2899 in 2026-12): cut off or not Cisco's, use none
+
+# Called after each downloaded file with (files done, files in total), e.g. (37, 2900)
+DownloadProgress = Callable[[int, int], None]
 
 
 @dataclass
@@ -251,7 +255,7 @@ def check_advisories(folder: Path) -> AdvisoryChanges:
     return AdvisoryChanges(changes_data=changes_data, paths=paths, bad_lines=bad_lines)
 
 
-def update_advisories(folder: Path, changes: AdvisoryChanges) -> None:
+def update_advisories(folder: Path, changes: AdvisoryChanges, progress: DownloadProgress | None = None) -> None:
     """Download changes.paths, save changes.changes_data as our copy, rebuild index.json and set changes.skipped.
 
     changes comes from check_advisories(folder), on the same folder. changes.csv isn't downloaded again.
@@ -261,6 +265,8 @@ def update_advisories(folder: Path, changes: AdvisoryChanges) -> None:
     stops halfway (an error, Ctrl+C, even a power cut) continues next time, through the missing-file check
     in changed_csaf_files. index.json is only rebuilt after every download worked, so until then the
     previous complete index stays in use. With no paths, it only saves our copy and rebuilds the index.
+    progress, if given, is called after each downloaded file with (done, total): the caller decides
+    what to show. advisories.py never prints.
     Raises OSError if a download or a write fails (the run stops there)."""
     folder.mkdir(parents=True, exist_ok=True)
     # path was checked by read_changes: folder / "csaf" / path always stays inside folder/"csaf"
@@ -273,6 +279,7 @@ def update_advisories(folder: Path, changes: AdvisoryChanges) -> None:
     temp_saved.write_bytes(changes.changes_data)
     temp_saved.replace(saved_path)
 
+    done = 0  # files downloaded so far
     for path in changes.paths:
         data = download_csaf(path)
         file = folder / "csaf" / path
@@ -280,5 +287,8 @@ def update_advisories(folder: Path, changes: AdvisoryChanges) -> None:
         temp_file = file.with_name(file.name + ".tmp")
         temp_file.write_bytes(data)
         temp_file.replace(file)
+        done += 1
+        if progress is not None:  # None = nobody to tell
+            progress(done, len(changes.paths))
 
     changes.skipped = build_index(folder)  # only reached when every download worked
