@@ -176,19 +176,21 @@ def test_an_affected_ios_xe_version_is_a_finding() -> None:
 
 
 def test_cisco_conditions_come_first_in_the_fix() -> None:
-    """With conditions, the fix shows them indented under a heading, then what to do if it applies."""
+    """With conditions, the fix shows them indented under a heading (after an empty line, so it stands out),
+    then what to do if it applies."""
     conditions = "Affects the following Cisco products:\nCatalyst 9200 Series Switches"
     advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1"]}, conditions=conditions)
     finding = check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory])[0]
     lines = finding.fix.splitlines()
-    assert lines[:3] == [
-        "First check whether this applies. Cisco says:",
+    assert lines[:4] == [
+        "",
+        "CHECK WHETHER THE VULNERABILITY APPLIES TO THIS DEVICE:",
         "  Affects the following Cisco products:",
         "  Catalyst 9200 Series Switches",
     ]
-    assert lines[3].startswith("If it applies: upgrade")
-    assert lines[3].endswith(advisory.url)
-    assert len(lines) == 4
+    assert lines[4].startswith("If it applies: upgrade")
+    assert lines[4].endswith(advisory.url)
+    assert len(lines) == 5
 
 
 def test_without_conditions_the_fix_is_only_what_to_do() -> None:
