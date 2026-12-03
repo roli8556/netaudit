@@ -80,7 +80,9 @@ tested and committed before the next.
 Update this section in the commit of every step.
 
 ### Start here next session
-- Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
+- Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`. Milestone 2 so far (SSH, static
+  scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
+  stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
   Expected: 752 passed.
   On a new machine, `pip install -r requirements.txt` first.
