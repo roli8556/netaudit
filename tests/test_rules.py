@@ -140,6 +140,7 @@ def make_advisory(
     severity: str | None = "HIGH",
     cvss: float | None = 7.4,
     cves: list[str] | None = None,
+    conditions: str | None = None,
 ) -> Advisory:
     """An Advisory with made-up text, so a test only sets what it is about."""
     if cves is None:
@@ -152,6 +153,7 @@ def make_advisory(
         cvss=cvss,
         severity=severity,
         affected=affected,
+        conditions=conditions,
     )
 
 
@@ -171,6 +173,32 @@ def test_an_affected_ios_xe_version_is_a_finding() -> None:
     assert "conditions (model, enabled features) were not checked" in finding.problem
     assert advisory.url in finding.fix
     assert finding.origin_command == "show version"
+
+
+def test_cisco_conditions_come_first_in_the_fix() -> None:
+    """With conditions, the fix shows them indented under a heading, then what to do if it applies."""
+    conditions = "Affects the following Cisco products:\nCatalyst 9200 Series Switches"
+    advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1"]}, conditions=conditions)
+    finding = check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory])[0]
+    lines = finding.fix.splitlines()
+    assert lines[:3] == [
+        "First check whether this applies. Cisco says:",
+        "  Affects the following Cisco products:",
+        "  Catalyst 9200 Series Switches",
+    ]
+    assert lines[3].startswith("If it applies: upgrade")
+    assert lines[3].endswith(advisory.url)
+    assert len(lines) == 4
+
+
+def test_without_conditions_the_fix_is_only_what_to_do() -> None:
+    """No conditions in the advisory: no heading, just the one line."""
+    advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1"]})
+    finding = check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory])[0]
+    assert finding.fix.splitlines() == [
+        "If it applies: upgrade to a release Cisco lists as fixed (Cisco Software Checker), or apply the "
+        f"workaround in the advisory: {advisory.url}"
+    ]
 
 
 def test_an_affected_classic_ios_version_is_a_finding() -> None:

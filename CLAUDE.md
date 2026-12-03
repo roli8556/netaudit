@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 720 passed.
+  Expected: 733 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -97,7 +97,8 @@ Update this section in the commit of every step.
      Still to decide: what Ctrl+C during the download should do (now it closes netaudit, resumes next start).
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
-  3. V7 (see below): V7a wording done. Next V7b Cisco's conditions in the finding, then the device model.
+  3. V7 (see below): V7a wording and V7b Cisco's conditions in the fix done. Next V7c: the device model
+     from show version ("cisco <PID> (...) processor"), shown next to the conditions.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -219,9 +220,14 @@ Update this section in the commit of every step.
       many hard-coded checks (declined by me). A finding is never dropped on a guess (a miss is worse than a
       false positive). Severity mapping unchanged (decided by me).
       [x] V7a: problem says "listed as affected" and that the conditions were not checked.
-      [ ] V7b: Advisory.conditions = the note's text before "For information about which Cisco software
-      releases" (else its first paragraph, None without the note), shown in the fix. Index format changes:
-      rebuild once with build_index. 2874 of 2899 files have the note; 1656 lack the marker sentence.
+      [x] V7b: Advisory.conditions from read_conditions: the "Vulnerable Products" note cut at "For information
+      about" (392 of 438 IOS notes have it; else the whole note; a first-paragraph fallback lost model lists).
+      If a line has "following Cisco products/devices" (any case), everything up to it is kept plus
+      MAX_LIST_LINES (20) of the list (decided by me); without a list, 20 lines in all. "(more in the
+      advisory)" marks a cut. Shown in the fix: "First check whether this applies. Cisco says:".
+      When Advisory changes, rebuild the index by hand (decided by me: no automatic rebuild while developing):
+      python -c "from netaudit.advisories import build_index, ADVISORIES_FOLDER; build_index(ADVISORIES_FOLDER)"
+      V7c decided smaller: show the model, no automatic matching (Cisco names series in prose, never PIDs).
       [ ] V7c: the device model (decided by me: we need it to compare). show inventory PID (chassis) or the
       show version line "cisco <PID> (...) processor". IOL shows no model: samples from Cisco's docs format with
       invented serials, or a Cat8000v node in CML. [ ] V7d: series number from the PID (e.g. 9200) searched in

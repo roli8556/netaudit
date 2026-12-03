@@ -28,6 +28,14 @@ CHANGES_LINE = re.compile(r"(\d{4}/[a-z0-9][a-z0-9._-]*\.json),(\d{4}-\d\d-\d\dT
 MAX_BAD_LINES = 10  # more bad lines than this: the file isn't changes.csv (e.g. an error page), use none of it
 MIN_CHANGES_LINES = 2000  # fewer advisories listed than this (2899 in 2026-12): cut off or not Cisco's, use none
 
+# The advisory note that says when a device is affected: models, enabled features
+VULNERABLE_PRODUCTS = "Vulnerable Products"
+# In IOS and IOS XE notes the conditions end where this sentence starts (392 of 438 notes have it)
+CONDITIONS_END = "For information about"
+# A line with one of these (lowercase) introduces a list of affected models (133 IOS and IOS XE notes)
+MODEL_LIST_STARTS = ("following cisco products", "following cisco devices")
+MAX_LIST_LINES = 20  # lines of a model list kept: a few lists name hundreds of models, the advisory has them all
+
 # Called after each downloaded file with (files done, files in total), e.g. (37, 2900)
 DownloadProgress = Callable[[int, int], None]
 
@@ -45,6 +53,7 @@ class Advisory:
     cvss: float | None  # the highest CVSS 3 base score in the advisory, None if it has none
     severity: str | None  # Cisco's word for that score, e.g. "HIGH"
     affected: dict[str, list[str]]  # product family -> affected versions, e.g. {"IOS": ["15.2(7)E3", ...]}
+    conditions: str | None  # when Cisco says a device is affected (models, features), see read_conditions
 
 
 def read_advisory(path: Path) -> Advisory:
@@ -100,11 +109,64 @@ def read_advisory(path: Path) -> Advisory:
                 versions = affected.setdefault(family, [])
                 if version not in versions:  # several vulnerabilities can list the same version
                     versions.append(version)
+
+        conditions = read_conditions(document)
     except (KeyError, TypeError, ValueError) as error:  # json.loads raises a ValueError for text that isn't JSON
         raise ValueError(f"{path} is not a CSAF advisory netaudit can read: {error}") from error
     return Advisory(
-        id=advisory_id, title=title, url=url, cves=cves, cvss=cvss, severity=severity, affected=affected
+        id=advisory_id,
+        title=title,
+        url=url,
+        cves=cves,
+        cvss=cvss,
+        severity=severity,
+        affected=affected,
+        conditions=conditions,
     )
+
+
+def read_conditions(document: dict) -> str | None:
+    """The conditions part of the advisory's "Vulnerable Products" note, as lines of text.
+
+    The note is cut where CONDITIONS_END starts (what follows is about software releases), or kept whole if it
+    doesn't have that sentence. Empty lines are left out. If a line introduces a model list (MODEL_LIST_STARTS),
+    everything up to it is kept and at most MAX_LIST_LINES of the list; without a list, at most MAX_LIST_LINES
+    in all. A cut is marked "(more in the advisory)". None if the advisory has no such note, or it is empty.
+    Raises KeyError or TypeError if the note has no text, or its text isn't a string (read_advisory reports it)."""
+    text = None
+    for note in document.get("notes", []):
+        if note.get("title") == VULNERABLE_PRODUCTS:
+            text = note["text"]
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise TypeError(f"the {VULNERABLE_PRODUCTS} note is not text: {text!r}")
+
+    end = text.find(CONDITIONS_END)  # -1 if it isn't there
+    if end >= 0:
+        text = text[:end]  # everything before the sentence
+
+    lines = []
+    for line in text.splitlines():  # splits on \r\n and \n alike
+        line = line.strip()
+        if line != "":
+            lines.append(line)
+    if len(lines) == 0:
+        return None
+
+    list_start = None  # the number of the line that introduces the model list
+    for number, line in enumerate(lines):
+        for phrase in MODEL_LIST_STARTS:
+            if list_start is None and phrase in line.lower():
+                list_start = number
+    if list_start is None:
+        keep = MAX_LIST_LINES  # no model list: the same maximum, so a long note can't flood the finding
+    else:
+        keep = list_start + 1 + MAX_LIST_LINES  # everything up to and including that line, then the list
+    if len(lines) > keep:
+        lines = lines[:keep]
+        lines.append("(more in the advisory)")
+    return "\n".join(lines)
 
 
 def build_index(folder: Path) -> list[Path]:

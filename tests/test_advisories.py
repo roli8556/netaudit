@@ -17,6 +17,7 @@ from netaudit.advisories import (
     DOWNLOAD_TIMEOUT,
     MAX_BAD_LINES,
     MAX_DOWNLOAD_SIZE,
+    MAX_LIST_LINES,
     Advisory,
     AdvisoryChanges,
     build_index,
@@ -26,6 +27,7 @@ from netaudit.advisories import (
     load_index,
     read_advisory,
     read_changes,
+    read_conditions,
     update_advisories,
 )
 
@@ -46,6 +48,11 @@ def test_read_an_ios_xe_advisory() -> None:
     assert len(versions) == 180
     assert "16.9.1" in versions and "17.3.8a" in versions
     assert "17.18.2" not in versions  # the lab switch isn't affected
+    # Its note has no "For information about" sentence: the whole note, without its empty lines
+    assert advisory.conditions is not None
+    assert advisory.conditions.startswith("This vulnerability affects Cisco devices that are running")
+    assert "\nLocal EAP\nRadSec\n" in advisory.conditions
+    assert advisory.conditions.endswith("The features in the preceding list are not enabled by default.")
 
 
 def test_read_a_classic_ios_advisory_with_two_families() -> None:
@@ -56,6 +63,76 @@ def test_read_a_classic_ios_advisory_with_two_families() -> None:
         "Cisco IOS XE Software": ["3.5.0E", "3.5.1E", "3.5.2E"],
     }
     assert advisory.cvss == 7.7
+    # Its note is cut where "For information about which Cisco software releases..." starts
+    assert advisory.conditions == (
+        "This vulnerability affects Cisco devices if they are running a vulnerable release of Cisco IOS Software "
+        "or IOS XE Software Release 3E and they have the HTTP Server feature enabled with an active WEB_EXEC module."
+    )
+
+
+def note(text: object, title: str = "Vulnerable Products") -> dict:
+    """A CSAF document part with one note, as read_conditions gets it."""
+    return {"notes": [{"title": "Summary", "text": "Not this one."}, {"title": title, "text": text}]}
+
+
+def numbered(start: int, count: int) -> list[str]:
+    """count made-up model lines, e.g. "Model 1", "Model 2"."""
+    lines = []
+    for number in range(start, start + count):
+        lines.append(f"Model {number}")
+    return lines
+
+
+@pytest.mark.parametrize("document", [{}, {"notes": []}, note("Cisco IOS", title="Workarounds"), note(" \r\n\r\n ")])
+def test_read_conditions_without_a_note_is_none(document: dict) -> None:
+    """No notes, no "Vulnerable Products" note, or one with only empty lines: None."""
+    assert read_conditions(document) is None
+
+
+def test_read_conditions_cuts_at_for_information_about() -> None:
+    """What follows "For information about" is about software releases, not conditions."""
+    text = "Affected if SNMP is enabled.\r\n\r\nFor information about which releases...\r\nshow running-config"
+    assert read_conditions(note(text)) == "Affected if SNMP is enabled."
+
+
+def test_read_conditions_leaves_out_empty_lines_and_spaces() -> None:
+    """Windows line breaks, empty lines and spaces at the ends of lines are gone."""
+    text = "Affected models:\r\n\r\n\r\n  Catalyst 9200 Series Switches  \r\nIE3500 Rugged Series Switches\r\n"
+    assert read_conditions(note(text)).splitlines() == [
+        "Affected models:",
+        "Catalyst 9200 Series Switches",
+        "IE3500 Rugged Series Switches",
+    ]
+
+
+@pytest.mark.parametrize("phrase", ["the following Cisco products:", "THE FOLLOWING CISCO DEVICES when running:"])
+def test_read_conditions_keeps_the_text_before_a_model_list_and_cuts_the_list(phrase: str) -> None:
+    """Everything up to the line that introduces the list is kept, then MAX_LIST_LINES of the list."""
+    before = ["Affected if IOx and the HTTP Server are enabled.", "Also affected: " + phrase]
+    text = "\r\n".join(before + numbered(1, MAX_LIST_LINES + 5))
+    assert read_conditions(note(text)).splitlines() == (
+        before + numbered(1, MAX_LIST_LINES) + ["(more in the advisory)"]
+    )
+
+
+def test_read_conditions_keeps_a_model_list_of_exactly_the_maximum() -> None:
+    """A list of exactly MAX_LIST_LINES models is kept whole, without "(more in the advisory)"."""
+    text = "\n".join(["Affects the following Cisco products:"] + numbered(1, MAX_LIST_LINES))
+    assert read_conditions(note(text)).splitlines() == ["Affects the following Cisco products:"] + numbered(
+        1, MAX_LIST_LINES
+    )
+
+
+def test_read_conditions_without_a_model_list_keeps_at_most_the_maximum() -> None:
+    """A long note without a model list is cut at MAX_LIST_LINES lines as well."""
+    text = "\n".join(numbered(1, MAX_LIST_LINES + 1))
+    assert read_conditions(note(text)).splitlines() == numbered(1, MAX_LIST_LINES) + ["(more in the advisory)"]
+
+
+def test_read_conditions_of_a_note_whose_text_isnt_text_raises_type_error() -> None:
+    """read_advisory turns this into its ValueError naming the file."""
+    with pytest.raises(TypeError):
+        read_conditions(note(5))
 
 
 def test_an_advisory_can_be_saved_and_loaded_back() -> None:
@@ -175,7 +252,7 @@ def test_load_index_of_an_index_without_advisories(tmp_path: Path) -> None:
         '{"built": "2026-12-02T15:30:00"}',  # no "advisories"
         '{"advisories": [{"id": "cisco-sa-x"}]}',  # fields missing
         '{"advisories": [{"id": "x", "title": "t", "url": "u", "cves": [], "cvss": null, "severity": null, '
-        '"affected": {}, "extra": 1}]}',  # one field too many
+        '"affected": {}, "conditions": null, "extra": 1}]}',  # one field too many
     ],
 )
 def test_load_index_of_a_damaged_index_raises_value_error_naming_it(tmp_path: Path, text: str) -> None:

@@ -335,6 +335,7 @@ def test_check_loads_the_advisory_index_and_checks_every_host(advisory_folder: P
         cvss=7.4,
         severity="HIGH",
         affected={"IOS": ["15.2(7)E3"]},
+        conditions=None,
     )
     index = {"built": "2026-12-02T15:30:00", "advisories": [asdict(advisory)]}  # as build_index writes it
     (advisory_folder / "index.json").write_text(json.dumps(index), encoding="utf-8")

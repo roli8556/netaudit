@@ -113,6 +113,15 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
             score = f"CVSS {advisory.cvss} {advisory.severity}"
         else:
             score = "no CVSS score"
+        fix_lines = []
+        if advisory.conditions is not None:
+            fix_lines.append("\nCHECK WHETHER THE VULNERABILITY APPLIES TO THIS DEVICE:")
+            for line in advisory.conditions.splitlines():
+                fix_lines.append("  " + line)
+        fix_lines.append(
+            "If it applies: upgrade to a release Cisco lists as fixed (Cisco Software Checker), or apply the "
+            f"workaround in the advisory: {advisory.url}"
+        )
         findings.append(
             Finding(
                 rule="known-vulnerability",
@@ -121,8 +130,7 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
                 problem=f"IOS version {facts.version} is listed as affected by Cisco advisory {advisory.id}: "
                 f"{advisory.title} ({cves}, {score}). Cisco's conditions (model, enabled features) were not "
                 "checked: the device may not be affected.",
-                fix="Upgrade to a release Cisco lists as fixed (Cisco Software Checker), or apply the workaround "
-                f"in the advisory: {advisory.url}",
+                fix="\n".join(fix_lines),
                 origin_command="show version",
             )
         )
