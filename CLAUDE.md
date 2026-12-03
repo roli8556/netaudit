@@ -92,11 +92,12 @@ Update this section in the commit of every step.
 - Next session, in this order:
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
-     V6c done: progress every 100 files. Next: finish the first real download (~2900 files, started
-     2026-12-03), then decide what Ctrl+C during the download should do (now it closes netaudit; the download
-     resumes next start). Faster downloads (threads or keep-alive) considered, not needed: one-time cost.
-     Ideas not built (declined for now by me): "up to date" message, rebuild offer when only index.json is
-     missing, catching a failed download in advisory_menu, counting bad lines and skipped files.
+     V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
+     per switch (17.18.2): real version matches, but several don't apply (IOL has no secure boot, IOx is off).
+     Still to decide: what Ctrl+C during the download should do (now it closes netaudit, resumes next start).
+     Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
+     download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
+  3. V7 (see below): V7a wording done. Next V7b Cisco's conditions in the finding, then the device model.
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -213,6 +214,18 @@ Update this section in the commit of every step.
       [x] V6c: update_advisories(folder, changes, progress=None) calls progress(done, total) after each saved
       file (DownloadProgress, like ConfirmHostKey). Menu.show_download_progress prints every PROGRESS_EVERY (100)
       files and the last (decided by me): the menu decides what to show, advisories.py never prints.
+  [ ] V7: make known-vulnerability findings honest. A version match is not proof: Cisco's conditions (model,
+      enabled features) are only prose in the "Vulnerable Products" note. Checking features per advisory = too
+      many hard-coded checks (declined by me). A finding is never dropped on a guess (a miss is worse than a
+      false positive). Severity mapping unchanged (decided by me).
+      [x] V7a: problem says "listed as affected" and that the conditions were not checked.
+      [ ] V7b: Advisory.conditions = the note's text before "For information about which Cisco software
+      releases" (else its first paragraph, None without the note), shown in the fix. Index format changes:
+      rebuild once with build_index. 2874 of 2899 files have the note; 1656 lack the marker sentence.
+      [ ] V7c: the device model (decided by me: we need it to compare). show inventory PID (chassis) or the
+      show version line "cisco <PID> (...) processor". IOL shows no model: samples from Cisco's docs format with
+      invented serials, or a Cat8000v node in CML. [ ] V7d: series number from the PID (e.g. 9200) searched in
+      the note, as a hint only. Measure it on the downloaded files first.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.
   [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).

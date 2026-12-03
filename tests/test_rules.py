@@ -167,6 +167,8 @@ def test_an_affected_ios_xe_version_is_a_finding() -> None:
     assert "16.9.1" in finding.problem
     assert "cisco-sa-test-ABCD1234" in finding.problem
     assert "CVE-2026-20004, CVSS 7.4 HIGH" in finding.problem
+    assert "listed as affected" in finding.problem
+    assert "conditions (model, enabled features) were not checked" in finding.problem
     assert advisory.url in finding.fix
     assert finding.origin_command == "show version"
 

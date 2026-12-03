@@ -86,6 +86,7 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
     Takes output from show version command, and the advisories from load_index. Only families whose name
     contains "IOS" and not "XR" are compared ("IOS", "Cisco IOS XE Software"): netaudit talks to IOS and
     IOS XE, and another product could use the same version text. The match is exact: "16.9.1" is not "16.9.10".
+    Only the version is compared, not Cisco's other conditions (model, enabled features): the finding says so.
     An unknown version gives no finding."""
     if facts.version is None:
         return []
@@ -117,8 +118,9 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
                 rule="known-vulnerability",
                 host_ip=host_ip,
                 severity=severity,
-                problem=f"IOS version {facts.version} is affected by Cisco advisory {advisory.id}: "
-                f"{advisory.title} ({cves}, {score}).",
+                problem=f"IOS version {facts.version} is listed as affected by Cisco advisory {advisory.id}: "
+                f"{advisory.title} ({cves}, {score}). Cisco's conditions (model, enabled features) were not "
+                "checked: the device may not be affected.",
                 fix="Upgrade to a release Cisco lists as fixed (Cisco Software Checker), or apply the workaround "
                 f"in the advisory: {advisory.url}",
                 origin_command="show version",
