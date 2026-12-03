@@ -39,7 +39,7 @@ class Menu:
 
         A failed advisory check is shown as an error and netaudit carries on without it.
         A ValueError or OSError from an action is shown as an error, and the menu is shown again."""
-        print("netaudit")
+        print()
         try:
             self.advisory_menu()
         except (ValueError, OSError) as error:  # e.g. no internet: the rest of netaudit still works
@@ -306,8 +306,16 @@ class Menu:
                 advisories = load_index(ADVISORIES_FOLDER)
                 if advisories is None:
                     print("No advisory data yet: known vulnerabilities can't be checked.")
+                    return
                 else:
                     print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
+                    return
+        advisories = load_index(ADVISORIES_FOLDER)
+        if advisories is None:
+            print("No advisory data yet: known vulnerabilities can't be checked.")
+            return
+        else:
+            print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
 
     def show_download_progress(self, done: int, total: int) -> None:
         """Print download progress every PROGRESS_EVERY files, and at the last one.
