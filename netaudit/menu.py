@@ -6,6 +6,7 @@ from enum import Enum
 from getpass import getpass
 from pathlib import Path
 
+from netaudit.advisories import ADVISORIES_FOLDER
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
@@ -175,7 +176,8 @@ class Menu:
     def static_scan_menu(self) -> None:
         """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
 
-        Raises OSError if the scan can't be saved (project_menu shows it)."""
+        Raises OSError if the scan can't be saved, and ValueError if index.json is damaged (project_menu
+        shows both)."""
         if None not in self.project.connectivity.values():  # None = a host that logged in
             print()
             print("No connected hosts to scan.")
@@ -183,6 +185,8 @@ class Menu:
         scan = self.project.run_static_scan()
         print(scan.summary())
         scan.check()  # TEMPORARY: until run_static_scan calls check() itself (F5b)
+        if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
+            print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab
 
     def print_findings(self, scan: StaticScan) -> None:

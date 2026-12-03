@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 672 passed.
+  Expected: 695 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -90,11 +90,10 @@ Update this section in the commit of every step.
   Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
-  1. Go through what we wrote in advisories.py together until I understand it: read_advisory (the tree walk with
-     the to_visit pile, then the vulnerabilities loop with the highest CVSS) and build_index (rglob, continue,
-     asdict, the .tmp write). I understood WHAT it does, not yet every line.
-  2. V4 is done (2026-12-02), not yet run for real against Cisco (~2900 downloads the first time).
-  3. V5: V5a load_index done, next V5b the rule check_known_vulnerabilities. Then V5c wiring, V6 menu.
+  1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
+  2. V6a: split update_advisories into check_advisories (download changes.csv, compare, write nothing) and
+     update_advisories(folder, check) (download what the check found). V6b: at program start, check and ask.
+  3. V4 not yet run for real against Cisco (~2900 downloads the first time).
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -187,13 +186,17 @@ Update this section in the commit of every step.
       outdated version of every file to download and save our copy. Then a file on disk is current and a
       missing one is still to do, so V4c's missing-file check resumes a stopped run (error, Ctrl+C, power cut).
       index.json is only rebuilt after every download worked: until then the previous one stays in use.
-  [ ] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
+  [x] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
       Decided by me: compare the device's version only against families whose name contains "IOS" (netaudit
       talks to IOS and IOS XE; their version formats differ). Cisco's CRITICAL maps to our HIGH (Severity
       unchanged), no CVSS = MEDIUM. No index.json: the rule doesn't run and the menu says to update.
       [x] V5a: load_index(folder) -> list[Advisory] | None (None = no index.json, [] = empty index). Damage
       (not JSON, no "advisories", a missing or extra field) is a ValueError naming the file. Types unchecked.
-      [ ] V5b: the rule, in rules.py. [ ] V5c: wiring through run_rules, StaticScan.check and the menu.
+      [x] V5b: check_known_vulnerabilities(host_ip, facts, advisories) in rules.py, SEVERITY_FROM_CISCO.
+      IOS XR is left out (its name contains IOS). Exact match, one finding per advisory.
+      [x] V5c: run_rules(host_ip, outputs, advisories), None = no data, the rule is skipped. StaticScan.check
+      loads the index once for all hosts. After a scan the menu says when there is no advisory data.
+      Tests point ADVISORIES_FOLDER at tmp_path with monkeypatch, never the real ~/.netaudit.
   [ ] V6: menu: Update advisory data, Import advisory data.
 - [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
   [x] F1: Severity and Finding, data only.

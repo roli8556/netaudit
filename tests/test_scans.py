@@ -1,16 +1,28 @@
 """Tests for netaudit/scans/scans.py."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+import netaudit.scans.scans
+from netaudit.advisories import Advisory
 from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
 from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
+
+
+@pytest.fixture(autouse=True)
+def advisory_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test here: check() loads the advisory index from an empty temporary folder, never the real
+    ~/.netaudit. A test that wants advisory data writes an index.json into the folder it gets."""
+    folder = tmp_path / "advisories"
+    folder.mkdir()
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)
+    return folder
 
 
 @dataclass
@@ -311,3 +323,33 @@ def test_write_leaves_the_findings_out(tmp_path: Path, enc_handler: EncHandler) 
     scan.check()
     path = scan.write(tmp_path, enc_handler)
     assert "findings" not in json.loads(enc_handler.decrypt(path.read_bytes()))
+
+
+def test_check_loads_the_advisory_index_and_checks_every_host(advisory_folder: Path) -> None:
+    """With an index.json in the advisories folder, check finds the known vulnerability on every host."""
+    advisory = Advisory(
+        id="cisco-sa-test-ABCD1234",
+        title="Test Vulnerability",
+        url="https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-test-ABCD1234",
+        cves=["CVE-2026-20004"],
+        cvss=7.4,
+        severity="HIGH",
+        affected={"IOS": ["15.2(7)E3"]},
+    )
+    index = {"built": "2026-12-02T15:30:00", "advisories": [asdict(advisory)]}  # as build_index writes it
+    (advisory_folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}, "192.0.2.12": {"show version": output}})
+    scan.check()
+    assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [
+        ("192.0.2.11", "known-vulnerability"),
+        ("192.0.2.12", "known-vulnerability"),
+    ]
+
+
+def test_check_without_advisory_data_skips_only_the_vulnerability_rule() -> None:
+    """No index.json (the empty folder from the advisory_folder fixture): the other rules still run."""
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE\nConfiguration register is 0x2142"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
+    scan.check()
+    assert [finding.rule for finding in scan.findings] == ["config-register"]

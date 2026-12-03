@@ -1,10 +1,14 @@
 """Tests for netaudit/menu.py."""
 
+import shutil
 from pathlib import Path
 
 import pytest
 
+import netaudit.menu
+import netaudit.scans.scans
 from conftest import PROJECT_PASSWORD
+from netaudit.advisories import build_index
 from netaudit.findings import Finding, Severity
 from netaudit.menu import Menu, is_safe_folder_name, make_printable
 from netaudit.host import Host
@@ -1107,14 +1111,52 @@ def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str
     assert "\nfake row" not in out  # no real line break before it
 
 
+def use_advisory_folder(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Point both the menu and check() at folder for the advisory data, never the real ~/.netaudit."""
+    monkeypatch.setattr(netaudit.menu, "ADVISORIES_FOLDER", folder)  # for the "No advisory data" message
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)  # where check() loads the index
+
+
 def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
     monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    use_advisory_folder(monkeypatch, tmp_path)
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
     two_hosts.static_scan_menu()
     assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
+
+
+def test_static_scan_menu_without_advisory_data_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """No index.json: the scan still runs, and the menu says known vulnerabilities weren't checked."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    use_advisory_folder(monkeypatch, tmp_path)
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.static_scan_menu()
+    assert "No advisory data yet: known vulnerabilities were not checked." in capsys.readouterr().out
+
+
+def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """With an index.json, the advisories reach the rule: a device on an affected version gets a finding."""
+    advisory_folder = tmp_path / "advisories"
+    (advisory_folder / "csaf" / "2026").mkdir(parents=True)
+    sample = Path(__file__).parent / "samples" / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json"
+    shutil.copy(sample, advisory_folder / "csaf" / "2026" / sample.name)
+    build_index(advisory_folder)
+    output = "Cisco IOS Software [IOSXE], Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 16.9.1, RELEASE"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: scan)
+    use_advisory_folder(monkeypatch, advisory_folder)
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.static_scan_menu()
+    out = capsys.readouterr().out
+    assert "No advisory data" not in out
+    assert "known-vulnerability" in out
 
 
 def test_static_scan_menu_without_connected_hosts_scans_nothing(

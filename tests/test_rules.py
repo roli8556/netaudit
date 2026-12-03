@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from netaudit.advisories import Advisory, read_advisory
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowVersion
-from netaudit.rules import check_config_register, check_uptime, run_rules
+from netaudit.rules import check_config_register, check_known_vulnerabilities, check_uptime, run_rules
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -46,20 +47,21 @@ def test_the_lab_switch_has_no_config_register_finding() -> None:
 
 def test_run_rules_parses_show_version_and_runs_its_rules() -> None:
     """With show version in the outputs, its rules run and their findings come back."""
-    findings = run_rules("192.0.2.11", {"show version": "Configuration register is 0x2142"})
+    findings = run_rules("192.0.2.11", {"show version": "Configuration register is 0x2142"}, None)
     assert [finding.rule for finding in findings] == ["config-register"]
     assert findings[0].host_ip == "192.0.2.11"
 
 
 def test_run_rules_without_show_version_finds_nothing() -> None:
     """A rule only runs when the command it needs was collected."""
-    assert run_rules("192.0.2.11", {}) == []
+    assert run_rules("192.0.2.11", {}, None) == []
 
 
 def test_run_rules_on_the_lab_switch_finds_nothing() -> None:
-    """The IOL sample has no problems the rules know about yet."""
+    """The IOL sample has no problems the rules know about yet, also not in the real IOS XE advisory."""
     output = (SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8")
-    assert run_rules("192.0.2.11", {"show version": output}) == []
+    advisory = read_advisory(SAMPLES / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json")
+    assert run_rules("192.0.2.11", {"show version": output}, [advisory]) == []
 
 
 def test_config_register_0x2142_at_the_next_reload_is_a_high_finding() -> None:
@@ -124,5 +126,143 @@ def test_unknown_uptime_is_no_finding() -> None:
 
 def test_run_rules_runs_the_uptime_rule_too() -> None:
     """A long-running device gets an uptime finding from run_rules."""
-    findings = run_rules("192.0.2.11", {"show version": "SW uptime is 3 years, 1 week\n"})
+    findings = run_rules("192.0.2.11", {"show version": "SW uptime is 3 years, 1 week\n"}, None)
     assert [finding.rule for finding in findings] == ["uptime"]
+
+
+def version_facts(version: str) -> ParseShowVersion:
+    """Facts from the first line of show version, with the given version."""
+    return ParseShowVersion(f"Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version {version}, RELEASE\n")
+
+
+def make_advisory(
+    affected: dict[str, list[str]],
+    severity: str | None = "HIGH",
+    cvss: float | None = 7.4,
+    cves: list[str] | None = None,
+) -> Advisory:
+    """An Advisory with made-up text, so a test only sets what it is about."""
+    if cves is None:
+        cves = ["CVE-2026-20004"]
+    return Advisory(
+        id="cisco-sa-test-ABCD1234",
+        title="Test Vulnerability",
+        url="https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-test-ABCD1234",
+        cves=cves,
+        cvss=cvss,
+        severity=severity,
+        affected=affected,
+    )
+
+
+def test_an_affected_ios_xe_version_is_a_finding() -> None:
+    """The version is in an IOS XE list: one finding naming the advisory, the CVE and the score."""
+    advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1", "17.3.8a"]})
+    findings = check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory])
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.rule == "known-vulnerability"
+    assert finding.host_ip == "192.0.2.11"
+    assert finding.severity is Severity.HIGH
+    assert "16.9.1" in finding.problem
+    assert "cisco-sa-test-ABCD1234" in finding.problem
+    assert "CVE-2026-20004, CVSS 7.4 HIGH" in finding.problem
+    assert advisory.url in finding.fix
+    assert finding.origin_command == "show version"
+
+
+def test_an_affected_classic_ios_version_is_a_finding() -> None:
+    """Classic IOS is the family "IOS" in Cisco's files, with versions like 15.2(7)E3."""
+    advisory = make_advisory({"IOS": ["15.2(7)E2", "15.2(7)E3"]})
+    assert len(check_known_vulnerabilities("192.0.2.11", version_facts("15.2(7)E3"), [advisory])) == 1
+
+
+@pytest.mark.parametrize(
+    "family",
+    ["Cisco Adaptive Security Appliance (ASA) Software", "Cisco NX-OS Software", "Cisco IOS XR Software"],
+)
+def test_the_same_version_in_another_product_is_no_finding(family: str) -> None:
+    """Only IOS families are compared: not ASA, not NX-OS, and not IOS XR, though its name contains IOS."""
+    advisory = make_advisory({family: ["16.9.1"]})
+    assert check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory]) == []
+
+
+def test_a_version_that_only_starts_the_same_is_no_finding() -> None:
+    """16.9.10 is not 16.9.1: the match is exact."""
+    advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1"]})
+    assert check_known_vulnerabilities("192.0.2.11", version_facts("16.9.10"), [advisory]) == []
+
+
+def test_an_unknown_version_is_no_finding() -> None:
+    """Output without a version line: nothing to compare."""
+    advisory = make_advisory({"Cisco IOS XE Software": ["16.9.1"]})
+    assert check_known_vulnerabilities("192.0.2.11", ParseShowVersion(""), [advisory]) == []
+
+
+def test_no_advisories_is_no_finding() -> None:
+    """An empty index: nothing to find."""
+    assert check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), []) == []
+
+
+def test_two_families_listing_the_version_are_one_finding() -> None:
+    """One advisory is one finding, even if two of its families list the version."""
+    advisory = make_advisory({"IOS": ["15.2(7)E3"], "Cisco IOS XE Software": ["15.2(7)E3"]})
+    assert len(check_known_vulnerabilities("192.0.2.11", version_facts("15.2(7)E3"), [advisory])) == 1
+
+
+def test_each_affected_advisory_is_its_own_finding() -> None:
+    """Two advisories list the version, one doesn't: two findings."""
+    advisories = [
+        make_advisory({"Cisco IOS XE Software": ["16.9.1"]}),
+        make_advisory({"Cisco IOS XE Software": ["17.3.8a"]}),
+        make_advisory({"Cisco IOS XE Software": ["16.9.1", "16.9.2"]}),
+    ]
+    assert len(check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), advisories)) == 2
+
+
+@pytest.mark.parametrize(
+    ("cisco", "ours"),
+    [
+        ("CRITICAL", Severity.HIGH),
+        ("HIGH", Severity.HIGH),
+        ("MEDIUM", Severity.MEDIUM),
+        ("LOW", Severity.LOW),
+        (None, Severity.MEDIUM),
+    ],
+)
+def test_cisco_severity_becomes_ours(cisco: str | None, ours: Severity) -> None:
+    """CRITICAL counts as HIGH; no score at all is MEDIUM."""
+    cvss = None if cisco is None else 5.0
+    advisory = make_advisory({"IOS": ["15.2(7)E3"]}, severity=cisco, cvss=cvss)
+    finding = check_known_vulnerabilities("192.0.2.11", version_facts("15.2(7)E3"), [advisory])[0]
+    assert finding.severity is ours
+
+
+def test_no_cve_and_no_score_are_said_in_the_problem() -> None:
+    """An advisory without CVEs or a score still gives a finding that says so."""
+    advisory = make_advisory({"IOS": ["15.2(7)E3"]}, severity=None, cvss=None, cves=[])
+    finding = check_known_vulnerabilities("192.0.2.11", version_facts("15.2(7)E3"), [advisory])[0]
+    assert "(no CVE listed, no CVSS score)" in finding.problem
+
+
+def test_the_real_ios_xe_advisory_and_the_lab_version() -> None:
+    """With the real sample: 16.9.1 is affected, the lab's 17.18.2 (from the IOL sample) is not."""
+    advisory = read_advisory(SAMPLES / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json")
+    assert len(check_known_vulnerabilities("192.0.2.11", version_facts("16.9.1"), [advisory])) == 1
+    lab = ParseShowVersion((SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8"))
+    assert lab.version == "17.18.2"
+    assert check_known_vulnerabilities("192.0.2.11", lab, [advisory]) == []
+
+
+def test_run_rules_checks_known_vulnerabilities_with_advisory_data() -> None:
+    """With a list of advisories, run_rules runs the vulnerability rule too."""
+    advisory = make_advisory({"IOS": ["15.2(7)E3"]})
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
+    findings = run_rules("192.0.2.11", {"show version": output}, [advisory])
+    assert [finding.rule for finding in findings] == ["known-vulnerability"]
+
+
+def test_run_rules_without_advisory_data_skips_the_vulnerability_rule() -> None:
+    """None means no advisory data was downloaded: the rule doesn't run (and doesn't crash)."""
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
+    assert run_rules("192.0.2.11", {"show version": output}, None) == []

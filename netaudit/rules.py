@@ -2,6 +2,7 @@
 
 A rule never connects, parses or prints. An empty list means the rule found nothing."""
 
+from netaudit.advisories import Advisory
 from netaudit.findings import Finding, Severity
 from netaudit.parsers import ParseShowVersion
 
@@ -9,6 +10,15 @@ from netaudit.parsers import ParseShowVersion
 UPTIME_LOW_DAYS = 182  # about 6 months
 UPTIME_MEDIUM_DAYS = 365  # 1 year
 UPTIME_HIGH_DAYS = 2 * 365  # 2 years
+
+# Cisco's severity word in an advisory -> ours. CRITICAL counts as HIGH (decided: Severity stays as it is).
+# Anything else, or no score at all, is MEDIUM (see check_known_vulnerabilities).
+SEVERITY_FROM_CISCO = {
+    "CRITICAL": Severity.HIGH,
+    "HIGH": Severity.HIGH,
+    "MEDIUM": Severity.MEDIUM,
+    "LOW": Severity.LOW,
+}
 
 
 def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
@@ -70,13 +80,64 @@ def check_uptime(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
     ]
 
 
-def run_rules(host_ip: str, outputs: dict[str, str]) -> list[Finding]:
+def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisories: list[Advisory]) -> list[Finding]:
+    """One finding for every Cisco advisory that lists the device's exact IOS version.
+
+    Takes output from show version command, and the advisories from load_index. Only families whose name
+    contains "IOS" and not "XR" are compared ("IOS", "Cisco IOS XE Software"): netaudit talks to IOS and
+    IOS XE, and another product could use the same version text. The match is exact: "16.9.1" is not "16.9.10".
+    An unknown version gives no finding."""
+    if facts.version is None:
+        return []
+    findings = []
+    for advisory in advisories:
+        affected = False
+        for family in advisory.affected:
+            is_ios_family = "IOS" in family and "XR" not in family
+            # in on a list compares whole items, never the start of one
+            if is_ios_family and facts.version in advisory.affected[family]:
+                affected = True  # one finding per advisory, even if two families list the version
+        if not affected:
+            continue
+
+        if advisory.severity in SEVERITY_FROM_CISCO:
+            severity = SEVERITY_FROM_CISCO[advisory.severity]
+        else:  # no CVSS score in the advisory
+            severity = Severity.MEDIUM
+        if advisory.cves:
+            cves = ", ".join(advisory.cves)  # e.g. "CVE-2026-20004, CVE-2026-20005"
+        else:
+            cves = "no CVE listed"
+        if advisory.cvss is not None:
+            score = f"CVSS {advisory.cvss} {advisory.severity}"
+        else:
+            score = "no CVSS score"
+        findings.append(
+            Finding(
+                rule="known-vulnerability",
+                host_ip=host_ip,
+                severity=severity,
+                problem=f"IOS version {facts.version} is affected by Cisco advisory {advisory.id}: "
+                f"{advisory.title} ({cves}, {score}).",
+                fix="Upgrade to a release Cisco lists as fixed (Cisco Software Checker), or apply the workaround "
+                f"in the advisory: {advisory.url}",
+                origin_command="show version",
+            )
+        )
+    return findings
+
+
+def run_rules(host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None) -> list[Finding]:
     """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
     Runs all the rule check functions
-    outputs maps a command to the device's raw output; failed commands must already be left out."""
+    outputs maps a command to the device's raw output; failed commands must already be left out.
+    advisories comes from load_index, loaded once by the caller for all hosts. None = no advisory data
+    downloaded yet: then check_known_vulnerabilities doesn't run."""
     findings = []
     if "show version" in outputs: # All rules that need show version.
         facts = ParseShowVersion(outputs["show version"])
         findings.extend(check_config_register(host_ip, facts))
         findings.extend(check_uptime(host_ip, facts))
+        if advisories is not None:
+            findings.extend(check_known_vulnerabilities(host_ip, facts, advisories))
     return findings

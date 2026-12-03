@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from netaudit.advisories import ADVISORIES_FOLDER, load_index
 from netaudit.connection import CommandFailed, Connection
 from netaudit.enc_handler import EncHandler
 from netaudit.findings import Finding
@@ -74,14 +75,17 @@ class StaticScan(Scan):
     def check(self) -> None:
         """Run every rule on every host's collected output. Replaces self.findings.
 
-        Nothing collected means nothing to check: findings stays empty."""
+        The advisory index is loaded once here, for all hosts. Without one (never downloaded), known
+        vulnerabilities aren't checked. Nothing collected means nothing to check: findings stays empty.
+        Raises OSError if index.json can't be read, and ValueError if it is damaged."""
         self.findings = []
+        advisories = load_index(ADVISORIES_FOLDER)  # None = no advisory data yet
         for ip, host_outputs in self.outputs.items():
             # A failed command's output is our COMMAND_FAILED text, not the device's: nothing to check there
             usable = {
                 command: output for command, output in host_outputs.items() if not output.startswith(COMMAND_FAILED)
             }
-            self.findings.extend(run_rules(ip, usable))
+            self.findings.extend(run_rules(ip, usable, advisories))
 
     def collect(self, connection: Connection) -> None:
         """Collect everything with all collect_* methods for one host, storing the outputs under the host's IP.
