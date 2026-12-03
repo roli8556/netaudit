@@ -82,7 +82,7 @@ Update this section in the commit of every step.
 ### Start here next session
 - Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 748 passed.
+  Expected: 752 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -97,9 +97,8 @@ Update this section in the commit of every step.
      Still to decide: what Ctrl+C during the download should do (now it closes netaudit, resumes next start).
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
-  3. V7 done (V7c/V7d dropped). F6 software age rule done. Next: another show version rule, e.g.
-     password recovery ("The password-recovery mechanism is enabled.", Catalyst only) or crash reload
-     reasons, or move on to the next command (Milestone 4/7).
+  3. V7 done (V7c/V7d dropped). F6 software age and F7 password recovery rules done. Next: maybe crash
+     reload reasons (show version), or move on to the next command (Milestone 4/7).
   Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
   temporarily now with print_findings).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
@@ -245,11 +244,12 @@ Update this section in the commit of every step.
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't
       start failing as the samples age.
-  [ ] F7: password recovery enabled (show version, Catalyst only) is a different check from the config
+  [x] F7: password recovery enabled (show version, Catalyst only) is a different check from the config
       register: "possible with console access" versus "in recovery mode now". MEDIUM (decided by me).
       [x] F7a: ParseShowVersion.password_recovery: True/False from "The password-recovery mechanism is
       enabled/disabled." (any case), None if the line isn't printed (IOL, routers, older images).
-      [ ] F7b: check_password_recovery, fix: back up the config first, then no service password-recovery.
+      [x] F7b: check_password_recovery: True = one MEDIUM finding, False or None = none (is not True).
+      Fix: back up the config first (recovery then erases it), then no service password-recovery.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.

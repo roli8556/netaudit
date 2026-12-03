@@ -120,6 +120,32 @@ def check_software_age(host_ip: str, facts: ParseShowVersion, now: datetime) -> 
     ]
 
 
+def check_password_recovery(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
+    """Password recovery enabled: anyone at the console who can power-cycle the device can break into ROMMON,
+    skip the startup configuration and take the device over. Only Catalyst switches print it in show version.
+
+    Takes output from show version command. Enabled is one MEDIUM finding (decided by me). Disabled, or
+    unknown (None: the line isn't printed), gives no finding."""
+    if facts.password_recovery is not True:  # False or None: nothing to report
+        return []
+    return [
+        Finding(
+            rule="password-recovery",
+            host_ip=host_ip,
+            severity=Severity.MEDIUM,
+            problem="Password recovery is enabled: anyone with console access who can power-cycle the device can "
+            "break into ROMMON, skip the startup configuration and take the device over.",
+            fix="First make sure a current backup of the configuration exists: with password recovery disabled, "
+            "a recovery erases the startup configuration.\n"
+            "configure terminal\n"
+            " no service password-recovery\n"
+            "end\n"
+            "copy running-config startup-config",
+            origin_command="show version",
+        )
+    ]
+
+
 def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisories: list[Advisory]) -> list[Finding]:
     """One finding for every Cisco advisory that lists the device's exact IOS version.
 
@@ -192,6 +218,7 @@ def run_rules(
         findings.extend(check_config_register(host_ip, facts))
         findings.extend(check_uptime(host_ip, facts))
         findings.extend(check_software_age(host_ip, facts, now))
+        findings.extend(check_password_recovery(host_ip, facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, facts, advisories))
     return findings

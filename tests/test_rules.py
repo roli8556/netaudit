@@ -11,6 +11,7 @@ from netaudit.parsers import ParseShowVersion
 from netaudit.rules import (
     check_config_register,
     check_known_vulnerabilities,
+    check_password_recovery,
     check_software_age,
     check_uptime,
     run_rules,
@@ -200,6 +201,33 @@ def test_run_rules_runs_the_software_age_rule_with_its_now() -> None:
         "software-age"
     ]
     assert run_rules("192.0.2.11", {"show version": output}, None, datetime(2021, 6, 1)) == []
+
+
+def test_password_recovery_enabled_is_a_medium_finding() -> None:
+    """The line says enabled: one MEDIUM finding, and the fix disables it after a backup."""
+    facts = ParseShowVersion("The password-recovery mechanism is enabled.\n")
+    findings = check_password_recovery("192.0.2.11", facts)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.rule == "password-recovery"
+    assert finding.host_ip == "192.0.2.11"
+    assert finding.severity is Severity.MEDIUM
+    assert " no service password-recovery" in finding.fix.splitlines()
+    assert "backup" in finding.fix
+    assert finding.origin_command == "show version"
+
+
+@pytest.mark.parametrize("line", ["The password-recovery mechanism is disabled.\n", ""])
+def test_password_recovery_disabled_or_unknown_is_no_finding(line: str) -> None:
+    """Disabled (False) or no line at all (None, e.g. IOL): no finding."""
+    assert check_password_recovery("192.0.2.11", ParseShowVersion(line)) == []
+
+
+def test_run_rules_runs_the_password_recovery_rule() -> None:
+    """run_rules includes the new rule for show version."""
+    output = "The password-recovery mechanism is enabled.\n"
+    findings = run_rules("192.0.2.11", {"show version": output}, None, NOW)
+    assert [finding.rule for finding in findings] == ["password-recovery"]
 
 
 def version_facts(version: str) -> ParseShowVersion:
