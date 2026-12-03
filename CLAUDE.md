@@ -49,8 +49,6 @@ tested and committed before the next.
 ## Design principles
 - **Start simple.** Only add files, classes and layers when they are actually needed. We need to avoid bloat as much as possible.
   Prefer a few clear modules over many small ones. No abstractions "for later".
-- **A new audit rule should be easy to add,** ideally by adding one file, without touching
-  the rest of the code. Keep this in mind when we get to rules.
 - **Clear, readable code over clever code.** Descriptive names, short functions, type hints,
   a docstring on every function and class.
 - **Add dependencies one at a time,** and explain why each one is needed.
@@ -76,21 +74,34 @@ tested and committed before the next.
 8. CDP neighbours and link checks (both ends of a link must match).
 9. Suggested fixes; later, applying them safely (revert timer, confirmation).
 10. SNMP / traffic analysis.
+11. Known vulnerabilities: Cisco's public CSAF advisories, downloaded and compared locally (see V below).
 
 ## Current status
 Update this section in the commit of every step.
 
 ### Start here next session
-- Branch: `feature/project-model`. Milestone 1 is not merged to `main`.
+- Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 458 passed.
+  Expected: 752 passed.
   On a new machine, `pip install -r requirements.txt` first.
-- Last finished step: B4 to B9 in one step (started by me, finished together): Project holds `enc_handler` and
-  encrypts config, hosts, scans and every log line. The menu asks for the project password.
-- Then B10: the encrypted files are named `.enc`, and .gitignore covers them and `project.salt`. Part B is done.
-- Part E (recent projects) is skipped for now (decided by me, 2026-11-28).
-- Milestone 1 is done (A, B, C, D; E skipped). I merge `feature/project-model` into `main` myself.
-- Next step: Milestone 2 on a new branch (e.g. `feature/ssh-connect`): plan it first.
+- Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
+  ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
+  load and after add host (project.connectivity, confirm_host_key, Connected column); Scan menu with Static scan;
+  Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
+  milestone V started: V1 samples, V2 read_advisory, V3 build_index.
+- Next session, in this order:
+  1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
+  2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
+     V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
+     per switch (17.18.2): real version matches, but several don't apply (IOL has no secure boot, IOx is off).
+     Still to decide: what Ctrl+C during the download should do (now it closes netaudit, resumes next start).
+     Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
+     download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
+  3. V7 done (V7c/V7d dropped). F6 software age and F7 password recovery rules done. Next: maybe crash
+     reload reasons (show version), or move on to the next command (Milestone 4/7).
+  Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
+  temporarily now with print_findings).
+- Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
 - Log menu, later: 3 category, 4 search text, 5 order (newest first), 6 clear filters. Menu choices for since and number range: later.
@@ -105,8 +116,156 @@ Update this section in the commit of every step.
 
 ### Done
 - Milestone 0: project skeleton (venv, .gitignore, main.py, pytest, tests folder).
+- Milestone 1: encrypted projects (details below; E skipped).
 
-### In progress: Milestone 1, encrypted projects
+### In progress: Milestone 2, SSH to one device and print `show version`
+- [x] S1. Netmiko (pinned, with its dependencies) in the venv and requirements.txt
+- [x] S2. `Host.ssh_host_public_key` (key type + base64), checked in `__post_init__`, saved in hosts.enc
+- [x] S3. Structure of `Connection` (`netaudit/connection.py`): a context manager, host, port, timeout, confirm function
+- [x] S4. Connect and close (`__enter__`, `__exit__`), the small version. Not yet, each its own step: our own error
+  classes, close a session that fails halfway through connecting. (Loading the stored key into Paramiko is not needed:
+  the Host carries it into Connection, and HostKeyPolicy compares it.)
+- [x] Moved the trust-unknown-keys bool to `ProjectConfig.accept_unknown_host_keys` (before S5, which uses it)
+- [x] S5. Host key policy: unknown key = accept (project setting) or ask through the confirm function, changed key = always refused.
+  [x] S5a: `HostKeyPolicy`, a Paramiko `MissingHostKeyPolicy` subclass, + tests. [x] S5b1: the policy checks stored keys too.
+  [x] S5b2: `NetauditSSH` uses the policy in `_build_ssh_client`, `__enter__` creates it, `system_host_keys`/`alt_host_keys` False.
+- [x] S6. `connection.run(command)`: only commands from `READ_COMMANDS` (a frozenset, exact match)
+- [x] S6b. `CommandFailed`, our own error class: a command failed and the session is closed
+- [ ] S7. The first static scan: show version of a host, log a summary, save a new host key
+  [x] S7a: `StaticScan` with `outputs` and `errors`, in SCAN_TYPES.
+  [x] S7b: `collect_device_info(connection)` with `DEVICE_INFO_COMMANDS` (a tuple, "show version" for now), through `_collect`.
+  [x] S7b2: a failed command is stored in outputs as `COMMAND_FAILED + error`, then the host stops.
+  [x] S7c1: `Project.add_scan(scan)` (write, add, log a summary) and `Scan.summary()`. `StaticScan.collect` runs all topics.
+  [x] S7c2: `Project.set_host_key(ip, key)`: only when no key is stored yet, SECURITY log. All in Project (decided by me).
+- [ ] V. Known vulnerabilities from Cisco's CSAF advisories (decided by me: download and compare locally)
+  Nothing about the network is ever sent out: the only request is the same public download for everyone.
+  Works offline: the files can be copied to an isolated network and imported.
+  Data: https://www.cisco.com/.well-known/csaf/ (static files, no search, no account). index.txt lists every
+  advisory, changes.csv adds each file's last change time (for updates). ~2000 advisories, all Cisco products.
+  Affected versions are listed one by one (product_tree: product_version -> service_pack "16.9.1" with a
+  product_id), so the check is an exact match of the device's version, never a version comparison.
+  Limits: versions only for Software Checker products (IOS, IOS XE are), no fixed releases listed.
+  Stored in a shared folder, not in a project (public data, same for every project, not encrypted):
+  `Path.home() / ".netaudit" / "advisories"`: raw csaf/ files (to rebuild the index), changes.csv, index.json
+  (the list of advisories). Code in `netaudit/advisories.py`, not in Project.
+  [x] V1: verified with real files, samples in tests/samples/csaf/ (IOS XE in full, classic IOS trimmed, README).
+      Verified: document.tracking.id, document.title; product_tree vendor -> product_family -> product_version ->
+      service_pack whose product has name ("16.9.1") and product_id; vulnerabilities[].cve, scores[].cvss_v3
+      (baseScore, baseSeverity), product_status.known_affected = product IDs (only that status appears).
+      Every affected ID maps to a version name in the tree. Family names differ: "Cisco IOS XE Software" and
+      plain "IOS" for classic IOS: don't hard-code one name. 2898 advisories in index.txt. Each file has a .asc
+      (PGP signature) and a .sha512 next to it (no .sha256). The two samples are also in the global folder.
+  [x] V2: `read_advisory(path) -> Advisory` (dataclass: id, title, url, cves, cvss = highest base score,
+      severity, affected = family -> versions). The tree is walked inside read_advisory with a to-visit list (no helper function, decided by me). A file it
+      can't read is a ValueError naming it, so V3 can skip just that file. Reads ONE file: V3 loops over all.
+  [x] V3: `build_index(folder) -> list[Path]`: read_advisory on every csaf/**/*.json, skip (and return) files it
+      can't read, leave out advisories without affected versions, write index.json = {"built": time,
+      "advisories": [asdict(Advisory), ...]} via a .tmp file. The index is the list of advisories, not
+      version -> advisories (decided by me: simpler; the rule checks each advisory's affected lists).
+  [x] V4: update_advisories: changes.csv, download what changed (netaudit's first internet access).
+      urllib (standard library, no new dependency), fixed https base URL, paths from changes.csv checked before
+      use (path traversal), each file through a .tmp, an interrupted run continues next time (V4e2). No hash check (decided by me). Steps: V4b read_changes, V4c changed_csaf_files,
+      V4d download_csaf, V4e update_advisories.
+      [x] V4a: changes.csv verified (2026-12-02), sample in tests/samples/csaf/changes.csv. `year/name.json,time`,
+      no header or quotes, ASCII, \n, no line break at the end, UTC times. 2898 lines, no duplicate paths.
+      Names can hold `.` and `_`, and 2 don't start with `cisco-sa-`. Not strictly sorted: compare every line.
+      A User-Agent of "netaudit" gets 403 Access Denied, urllib's default works: keep the default.
+      [x] V4d (done before V4b, decided by me): `download_csaf(path) -> bytes`, CSAF_URL + path, DOWNLOAD_TIMEOUT 30,
+      MAX_DOWNLOAD_SIZE 20 MB (reads MAX + 1 to notice more). A redirect away from CSAF_URL is refused.
+      Every failure is OSError. Verified: read(n) returns a cut-off file without an error (then
+      response.length > 0), and Cisco sends chunked, where a cut-off raises IncompleteRead (not an OSError,
+      converted). Tests replace urlopen with monkeypatch and a FakeResponse, never the internet.
+      [x] V4b: read_changes(text) -> (changes, bad_lines), CHANGES_LINE (one regex, fullmatch). A bad line or a
+      repeated path is skipped and returned (decided by me, instead of refusing the whole file), more than
+      MAX_BAD_LINES (10) is a ValueError. The minimum line count (MIN_CHANGES_LINES, 2000) is checked in V4e
+      (decided by me), not in read_changes. Times stay text: one fixed UTC shape, so text order = time order.
+      [x] V4c: changed_csaf_files(new, old, folder) -> sorted paths in new that are not in old, have another
+      time (!=, not >: an earlier time counts too), or whose file is missing from folder/"csaf" (decided by me:
+      always download missing files, judged from the new changes.csv). A path only in old is left alone.
+      [x] V4e1: update_advisories(folder) -> UpdateResult(downloaded, bad_lines, skipped) (split in V6a). changes.csv must be
+      ASCII and list at least MIN_CHANGES_LINES (2000), checked before anything is written. A damaged saved
+      copy counts as none (download everything once). Each file through a .tmp, our copy saved as Cisco's
+      exact bytes, then build_index. Stops at the first failed download.
+      Not run against Cisco yet (the first run downloads ~2900 files).
+      [x] V4e2 (decided by me, instead of a progress dict saved in finally): before downloading, delete our
+      outdated version of every file to download and save our copy. Then a file on disk is current and a
+      missing one is still to do, so V4c's missing-file check resumes a stopped run (error, Ctrl+C, power cut).
+      index.json is only rebuilt after every download worked: until then the previous one stays in use.
+  [x] V5: rule check_known_vulnerabilities (severity from CVSS; later KEV), the index passed through check().
+      Decided by me: compare the device's version only against families whose name contains "IOS" (netaudit
+      talks to IOS and IOS XE; their version formats differ). Cisco's CRITICAL maps to our HIGH (Severity
+      unchanged), no CVSS = MEDIUM. No index.json: the rule doesn't run and the menu says to update.
+      [x] V5a: load_index(folder) -> list[Advisory] | None (None = no index.json, [] = empty index). Damage
+      (not JSON, no "advisories", a missing or extra field) is a ValueError naming the file. Types unchecked.
+      [x] V5b: check_known_vulnerabilities(host_ip, facts, advisories) in rules.py, SEVERITY_FROM_CISCO.
+      IOS XR is left out (its name contains IOS). Exact match, one finding per advisory.
+      [x] V5c: run_rules(host_ip, outputs, advisories), None = no data, the rule is skipped. StaticScan.check
+      loads the index once for all hosts. After a scan the menu says when there is no advisory data.
+      Tests point ADVISORIES_FOLDER at tmp_path with monkeypatch, never the real ~/.netaudit.
+  [ ] V6: menu: Update advisory data, Import advisory data.
+      [x] V6a: update_advisories split in two (decided by me). check_advisories(folder) -> AdvisoryChanges
+      (changes_data, paths, bad_lines, skipped=None): downloads changes.csv only, writes nothing.
+      update_advisories(folder, changes) -> None: downloads changes.paths, saves changes.changes_data as our copy
+      (never downloads changes.csv again: the list the user said yes to is used), sets changes.skipped.
+      One class for both halves (decided by me, UpdateResult removed): downloaded = len(changes.paths).
+      [x] V6b: Menu.advisory_menu (written by me), called once by run() before the start menu (decided by me:
+      the data is shared, not per project). Shows how many are out of date, asks [y/N], y updates. A failed
+      check or download goes to run(), which prints one line and carries on. DOWNLOAD_TIMEOUT 30 -> 15 s.
+      test_menu.py: autouse fixture fake_cisco replaces check_advisories/update_advisories, never the internet.
+      [x] V6c: update_advisories(folder, changes, progress=None) calls progress(done, total) after each saved
+      file (DownloadProgress, like ConfirmHostKey). Menu.show_download_progress prints every PROGRESS_EVERY (100)
+      files and the last (decided by me): the menu decides what to show, advisories.py never prints.
+  [ ] V7: make known-vulnerability findings honest. A version match is not proof: Cisco's conditions (model,
+      enabled features) are only prose in the "Vulnerable Products" note. Checking features per advisory = too
+      many hard-coded checks (declined by me). A finding is never dropped on a guess (a miss is worse than a
+      false positive). Severity mapping unchanged (decided by me).
+      [x] V7a: problem says "listed as affected" and that the conditions were not checked.
+      [x] V7b: Advisory.conditions from read_conditions: the "Vulnerable Products" note cut at "For information
+      about" (392 of 438 IOS notes have it; else the whole note; a first-paragraph fallback lost model lists).
+      If a line has "following Cisco products/devices" (any case), everything up to it is kept plus
+      MAX_LIST_LINES (20) of the list (decided by me); without a list, 20 lines in all. "(more in the
+      advisory)" marks a cut. Shown in the fix: "First check whether this applies. Cisco says:".
+      When Advisory changes, rebuild the index by hand (decided by me: no automatic rebuild while developing):
+      python -c "from netaudit.advisories import build_index, ADVISORIES_FOLDER; build_index(ADVISORIES_FOLDER)"
+      V7c (show the device model) and V7d (match it against the note) dropped (decided by me): the conditions
+      already name the series, and Cisco names series in prose, never PIDs. The model is in show version
+      ("cisco <PID> (...) processor", "Model number :" on Catalyst) or show inventory if ever needed.
+- [ ] F. Findings, starting with show version (decided by me: one command at a time, each with its parser and rules)
+  [x] F1: Severity and Finding, data only.
+  [x] F2: a sanitized show version sample in tests/samples/ (no serials, MACs or real hostnames: public repo).
+  [x] F3: ParseShowVersion(output) -> facts (hostname, version, image, uptime, config register,
+      last reload reason, compile date). Rule idea (decided by me): config register 0x2142 = password recovery
+      mode, dangerous on a production device. The compile date shows how old the software is.
+  [x] F4: `rules.py`, `check_config_register(host_ip, facts)`: 0x2142 -> one HIGH finding, anything else or
+      unknown (None) -> []. Rules are plain functions (decided by me).
+  [x] F5a: StaticScan.findings and check(), run_rules, findings never written to the scan file.
+  [ ] F5b: run_static_scan calls check(), the menu prints the findings after a scan.
+  [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
+      > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
+      (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't
+      start failing as the samples age.
+  [x] F7: password recovery enabled (show version, Catalyst only) is a different check from the config
+      register: "possible with console access" versus "in recovery mode now". MEDIUM (decided by me).
+      [x] F7a: ParseShowVersion.password_recovery: True/False from "The password-recovery mechanism is
+      enabled/disabled." (any case), None if the line isn't printed (IOL, routers, older images).
+      [x] F7b: check_password_recovery: True = one MEDIUM finding, False or None = none (is not True).
+      Fix: back up the config first (recovery then erases it), then no service password-recovery.
+- [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
+  [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
+  [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
+      A trusted new key -> set_host_key. A failure -> WARNING in the log. Result in `project.connectivity`,
+      {ip: None if OK, else why}, in memory only (moved from the menu to Project, decided by me: the project
+      knows which hosts are connected, so run_static_scan picks them itself).
+      Keyed by IP: a Host (normal dataclass) is unhashable, so it can't be a dict key.
+  [x] S8b1: `Menu.confirm_host_key`, the confirm function (fingerprint, yes/no).
+  [x] S8b2: run the check at the start of project_menu and after add host, "Show hosts (2 connected, 1 not)".
+  [ ] First real test against SW1.
+  [x] S8b3: show hosts gets a Connected column: OK, the reason, or not checked.
+  [x] S8c1: `Project.run_static_scan(hosts)`, one try with two excepts (ConnectFailed, CommandFailed).
+  [x] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
+- [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
+
+### Milestone 1, encrypted projects (done)
 Goal: start netaudit, create or load an encrypted project from a menu, add and show hosts.
 Order: A, C, D (structure), then B (encryption), then E.
 - [x] A. Project model
@@ -142,13 +301,24 @@ Order: A, C, D (structure), then B (encryption), then E.
   `is_safe_folder_name` and `make_printable`.
 - `netaudit/project.py`: ProjectConfig (settings) and Project (path, config, enc_handler, hosts, scans, log, issues;
   create, load, add and remove hosts). SALT_FILE is the salt file's name.
-- `netaudit/host.py`: Host, one device with its SSH login, privilege level and available commands.
-- `netaudit/scans/scans.py`: Scan, the base class of all scans, and SCAN_TYPES.
+- `netaudit/host.py`: Host, one device with its SSH login, host key, privilege level and available commands.
+  `is_valid_hostname` and `is_valid_host_public_key` (also for checking device data later).
+- `netaudit/scans/scans.py`: Scan, the base class of all scans, StaticScan, and SCAN_TYPES.
 - `netaudit/log.py`: LogLevel, LogCategory, LogEntry (one event), LogFilter (what the log menu looks for) and ProjectLog (all entries, in memory and file,
   `find` to filter them, `sort_entries` to sort any list of them).
+- `netaudit/connection.py`: Connection, one SSH session to one host (a context manager). Connects, closes, and `run` sends commands from `READ_COMMANDS`.
+  CommandFailed (a command failed, the session is closed), ConnectFailed (connecting or logging in failed).
+  HostKeyPolicy (every trust decision about a device key) and NetauditSSH (Netmiko's CiscoIosSSH using that policy).
 - `netaudit/enc_handler.py`: EncHandler, one project's encryption. Makes the key from the password with Argon2id
   and keeps a Fernet object, the salt and the settings, never the password. `create` and `load` read and write
   `project.salt`, `encrypt` and `decrypt` turn bytes into a token and back.
+- `netaudit/advisories.py`: SHARED_FOLDER and ADVISORIES_FOLDER (in the user's home folder), Advisory and
+  read_advisory (one Cisco CSAF file -> what netaudit needs from it), build_index, load_index, download_csaf
+  (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
+  check_advisories (what to download) and update_advisories (download it, rebuild the index).
+- `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
+- `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
+- `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
 
@@ -162,6 +332,12 @@ Order: A, C, D (structure), then B (encryption), then E.
 - Later more, for example topology.
 
 ### Decided
+- Commands are two plain sets in the code (decided by me): `READ_COMMANDS` (read-only, always allowed) and
+  `CHANGE_COMMANDS` (change the device), plus a bool that allows changes, off by default, changed in the menu.
+  Never commands from a project file or device output: `available_commands` is information only.
+  Milestone 2 builds only `READ_COMMANDS`. The bool and `CHANGE_COMMANDS` come with Milestone 9.
+  Proposed, not decided yet: the bool is for the session only (never saved, every load starts read-only),
+  and every change is still confirmed (the bool is the first gate, not the only one).
 - All project files are encrypted, except `project.salt`. JSON inside the encryption.
 - Only Project holds the EncHandler (decided by me). ProjectConfig, ProjectLog and Scan get it as an argument
   of the method that reads or writes, and never keep it.
@@ -188,7 +364,11 @@ Order: A, C, D (structure), then B (encryption), then E.
   A bad answer while creating goes back to the start menu with an error; nothing is created.
 - `hostname` and `privilege_level` are read from the device after login, not typed in. None = not read yet.
   `privilege_level` is the SSH user's level at login (0-15, checked when set). It is not a write protection.
-- Device output is parsed by a parser class (Milestone 2), not by Host. Host only checks the values it gets.
+- Device output is parsed in `parsers.py`, not by Host (decided by me): one plain class of facts per command,
+  created from the raw output (`ParseShowVersion(output)`, parsing in `__init__`): facts always come from a device,
+  so rule tests build them from a short piece of text too. Rules are never methods of it: they are functions in rules.py.
+  Every parser class is named Parse + the command in CapWords (decided by me): ParseShowVersion,
+  later e.g. ParseShowInterfacesTrunk. Host only checks the values it gets.
 - `__post_init__` only runs when a Host is created, not when a field is assigned later. The parser must check
   values before assigning them, with the same functions (like `is_valid_hostname`) so each rule exists once.
 - `add_host` and `remove_host` save hosts.enc right away. If saving fails, the change is undone in memory.
@@ -198,9 +378,35 @@ Order: A, C, D (structure), then B (encryption), then E.
   could send a second command. Error messages never show a password.
 - `available_commands` is a list, None = not checked (test with `is None`). It is information only: the commands
   netaudit sends come from a fixed list in the code, never from a project file.
-- SSH uses host keys, not certificates. `Host.accept_unknown_host_key` (default False, decided by me): when SSH
-  (Milestone 2) meets a key it has never stored for that host, True answers yes by itself, False asks the user.
-  A key that changed since it was stored is always refused, whatever the setting (could be a MITM).
+- SSH uses host keys, not certificates. `ProjectConfig.accept_unknown_host_keys` (default False, asked when creating
+  the project, decided by me; it was on Host before): when SSH meets a device whose key isn't stored yet, True trusts
+  it by itself, False asks the user at that first connection (add host stays offline). A key that changed since it
+  was stored is always refused, whatever the setting (could be a MITM). Old hosts.enc files with the per-host field
+  load as damaged (accepted by me). No settings menu yet, so it can't be changed after creating.
+- The first-connection question is a function passed to Connection (`confirm_host_key`), not "refuse, ask,
+  connect again" (considered and declined by me). `HostKeyPolicy` calls it; only `is True` trusts. None = nobody to ask.
+- Connectivity (decided by me): checked with a full SSH login when a project loads and after adding a host,
+  one host at a time in the foreground (so first-time key questions can be asked), result in memory only.
+  Cost accepted: every load is one login attempt per device, so a wrong password adds a failed login each time.
+  `with Connection(...) as connection:` (the short form, decided by me): a new key is only stored if the whole login
+  worked, so a trusted key with a failed login is asked again next time. Never read `connection` after the `with`
+  in a loop: if __enter__ failed it still holds the previous host's connection.
+- Two kinds of scan (decided by me): StaticScan (collects configs and show output, then checks them) and LiveScan
+  (monitors the network while it runs, Milestone 10, not written yet). One scan covers many hosts.
+- A host that fails doesn't fail the scan (decided by me). `scan.errors` is only for hosts we couldn't connect to.
+  A command that fails is stored in `outputs[ip][command]` as `COMMAND_FAILED + error` (no extra dict, decided by me),
+  and that host stops. Both also get a WARNING in the log. Rules must skip outputs starting with `COMMAND_FAILED`.
+- `run` raises our own `CommandFailed` for sending/reading failures (decided by me), so callers catch one precise type
+  and never import Netmiko. A device's own error text (`% Invalid input`) is normal output, for the parser to spot.
+- StaticScan stores raw output, so it can be parsed again later (Milestone 4) without connecting.
+  Parse on read, never store parsed data (decided by me).
+- collect -> parse -> rules (decided by me): a parser returns facts, never findings. A rule takes parsed facts and
+  returns list[Finding] (empty = all well). One Finding per problem, not one per command (a command can show many
+  problems, a problem can need several commands). Findings are NOT saved (decided by me): only the raw output is,
+  and `StaticScan.check()` works the findings out again from it (`run_rules` in rules.py parses and runs the rules).
+- StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
+  each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).
+  The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
 - SCAN_TYPES is a plain dict on purpose (easy to read). Each new scan class gets a line, key = class name.
 - A scan stores host IPs, never Host objects (they contain passwords).
 - `Project.create(path, config, password)` and `Project.load(path, password)` are classmethods that return a complete Project.
@@ -208,7 +414,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - The log is our own class, not the `logging` module (each line encrypted, reading it back in the menu).
   An entry has a category (PROJECT, HOST, SCAN, CHECK, MISC) and a level (INFO, WARNING, ERROR, SECURITY).
   SCAN = collecting data from devices, CHECK = checking it for problems.
-- Findings are not log entries: they are stored with the scan. The log only gets a summary line per scan.
+- Findings are not log entries: they belong to the scan (in memory, from check()). The log only gets a summary line per scan.
   Finding severity will be its own enum on the Finding class (Milestone 5).
 - ProjectLog keeps all entries in memory. `write(entry, enc_handler)` writes to the file first, then to the list.
   Create a LogEntry right before writing it, so its time is when it happened.
@@ -249,6 +455,13 @@ Order: A, C, D (structure), then B (encryption), then E.
 - An older copy of a file put back in its place isn't noticed either.
 
 ### Notes for Milestone 2
+- Netmiko, not plain Paramiko (decided by me): it handles prompts, paging and enable, and ntc-templates
+  can parse show commands later. Milestone 4's first parser is still written by hand, to learn how.
+- Host keys are stored on Host, so in the encrypted hosts.enc (decided by me). No plain-text known_hosts file.
+- Netmiko's default for an unknown host key is AutoAddPolicy (accept anything). `connection.py` overrides
+  Netmiko's internal `_build_ssh_client` to swap in our policy, so Netmiko stays pinned. No keys are loaded into
+  Paramiko, so it asks HostKeyPolicy on every connection, and the policy compares the stored key itself (decided by me:
+  all trust rules in one readable place). Cost: Paramiko can't prefer the stored key type, fine for a single-key Cisco device.
 - Privilege level: `show privilege` prints "Current privilege level is N". It is refused at level 0, so treat a
   refusal as level 0 or restricted. The prompt hints too: `>` = 0-1, `#` = 2-15.
 - Hostname: device output is untrusted. Check it against Cisco's rules (starts with a letter, letters, digits and

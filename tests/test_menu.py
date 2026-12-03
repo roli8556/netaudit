@@ -1,20 +1,52 @@
 """Tests for netaudit/menu.py."""
 
+import shutil
 from pathlib import Path
 
 import pytest
 
+import netaudit.menu
+import netaudit.scans.scans
 from conftest import PROJECT_PASSWORD
+from netaudit.advisories import AdvisoryChanges, build_index
+from netaudit.findings import Finding, Severity
 from netaudit.menu import Menu, is_safe_folder_name, make_printable
 from netaudit.host import Host
 from netaudit.log import LogCategory, LogEntry, LogLevel
 from netaudit.project import Project, ProjectConfig
+from netaudit.scans.scans import StaticScan
 
 
 def fake_input(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
     """Make input() return these answers one by one, as if the user typed them."""
     remaining = iter(answers)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(remaining))
+
+
+class ConnectivityRecorder:
+    """Stands in for the network in every menu test: records each check and answers without connecting."""
+
+    def __init__(self) -> None:
+        """No checks yet, every host OK, no error."""
+        self.calls: list[object] = []  # the confirm function each check got
+        self.failing: dict[str, str] = {}  # IP -> the reason that host fails
+        self.error: Exception | None = None  # raised by the check instead of answering
+
+    def check(self, project: Project, confirm_host_key: object) -> None:
+        """Record the call, then fill project.connectivity like Project.check_connectivity."""
+        self.calls.append(confirm_host_key)
+        if self.error is not None:
+            raise self.error
+        project.connectivity = {host.ip: self.failing.get(host.ip) for host in project.hosts}
+
+
+@pytest.fixture(autouse=True)
+def connectivity(monkeypatch: pytest.MonkeyPatch) -> ConnectivityRecorder:
+    """Replace Project.check_connectivity in every test here, so no test ever connects to anything."""
+    recorder = ConnectivityRecorder()
+    # A lambda set on the class is a method: Python passes the project as its first argument
+    monkeypatch.setattr(Project, "check_connectivity", lambda project, confirm: recorder.check(project, confirm))
+    return recorder
 
 
 def fake_getpass(monkeypatch: pytest.MonkeyPatch, passwords: list[str]) -> None:
@@ -30,6 +62,50 @@ def project_password_answer(fast_argon2: None, monkeypatch: pytest.MonkeyPatch) 
     So creating asks it twice and gets the same password, and loading gets the right one.
     fast_argon2 (conftest.py) keeps the projects these tests create fast."""
     monkeypatch.setattr("netaudit.menu.getpass", lambda prompt="": PROJECT_PASSWORD)
+
+
+class FakeCisco:
+    """Stands in for Cisco in every menu test: check_advisories and update_advisories without the internet.
+
+    By default nothing is to download and the folder has an (empty) index.json, so run() asks nothing."""
+
+    def __init__(self, folder: Path) -> None:
+        """Nothing to download, no errors, no calls yet."""
+        self.folder = folder
+        self.changes = AdvisoryChanges(changes_data=b"", paths=[], bad_lines=[])  # what the check finds
+        self.check_error: Exception | None = None  # raised by the check instead of answering
+        self.update_error: Exception | None = None  # raised by the update instead of downloading
+        self.updates: list[AdvisoryChanges] = []  # what each update got
+        self.progress: object = None  # the progress function the last update got
+
+    def check(self, folder: Path) -> AdvisoryChanges:
+        """Return self.changes, as check_advisories would, or raise check_error."""
+        assert folder == self.folder  # the menu must use the advisories folder
+        if self.check_error is not None:
+            raise self.check_error
+        return self.changes
+
+    def update(self, folder: Path, changes: AdvisoryChanges, progress: object = None) -> None:
+        """Record the call and build index.json from what is in folder/csaf, or raise update_error."""
+        self.updates.append(changes)
+        self.progress = progress  # the progress function the menu passed
+        if self.update_error is not None:
+            raise self.update_error
+        changes.skipped = build_index(folder)
+
+
+@pytest.fixture(autouse=True)
+def fake_cisco(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> FakeCisco:
+    """Every test here: advisory data in an empty temporary folder with an empty index, never the real
+    ~/.netaudit, and never a download from Cisco. Its own folder, not in tmp_path: many tests check that
+    nothing was created there."""
+    folder = tmp_path_factory.mktemp("advisories")
+    build_index(folder)  # index.json with no advisories
+    cisco = FakeCisco(folder)
+    monkeypatch.setattr(netaudit.menu, "ADVISORIES_FOLDER", folder)
+    monkeypatch.setattr(netaudit.menu, "check_advisories", cisco.check)
+    monkeypatch.setattr(netaudit.menu, "update_advisories", cisco.update)
+    return cisco
 
 
 def test_choosing_exit_ends_the_menu(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -111,24 +187,33 @@ def test_capital_q_also_exits(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_create_project_with_defaults(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """Name, location and Enter twice create the project with default settings, then q closes it."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    """Name, location and Enter three times create the project with default settings, then q closes it."""
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     menu = Menu()
     menu.create_project_menu()
     config = Project.load(tmp_path / "office", PROJECT_PASSWORD).config
     assert (config.name, config.ssh_port, config.ssh_timeout) == ("office", 22, 10)
+    assert config.accept_unknown_host_keys is False  # Enter means no
     out = capsys.readouterr().out
     assert "There is no way to recover a lost project password." in out
     assert "Project: office (0 hosts)" in out
     assert menu.project is None  # closed
 
 
-def test_create_project_with_own_port_and_timeout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Typed numbers replace the defaults."""
-    fake_input(monkeypatch, ["lab", str(tmp_path), "2222", "30", "q"])
+def test_create_project_with_own_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Typed answers replace the defaults."""
+    fake_input(monkeypatch, ["lab", str(tmp_path), "2222", "30", " Y ", "q"])
     Menu().create_project_menu()
     config = Project.load(tmp_path / "lab", PROJECT_PASSWORD).config
-    assert (config.ssh_port, config.ssh_timeout) == (2222, 30)
+    assert (config.ssh_port, config.ssh_timeout, config.accept_unknown_host_keys) == (2222, 30, True)
+
+
+def test_create_project_with_a_bad_trust_answer_creates_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Only y, n or Enter is accepted, and no folder is made otherwise."""
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "yes"])
+    with pytest.raises(ValueError, match="is not y or n"):
+        Menu().create_project_menu()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("password", ["", "short", "elevenchars"])
@@ -136,7 +221,7 @@ def test_create_project_with_a_short_password_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, password: str
 ) -> None:
     """A project password needs at least 12 characters, and nothing is created with a shorter one."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     fake_getpass(monkeypatch, [password, password])
     with pytest.raises(ValueError, match="at least 12 characters"):
         Menu().create_project_menu()
@@ -145,7 +230,7 @@ def test_create_project_with_a_short_password_creates_nothing(
 
 def test_create_project_with_exactly_12_characters_works(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """12 is the limit, so it is accepted, and that password opens the project."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     fake_getpass(monkeypatch, ["twelve-chars", "twelve-chars"])
     Menu().create_project_menu()
     assert Project.load(tmp_path / "office", "twelve-chars").config.name == "office"
@@ -155,7 +240,7 @@ def test_create_project_with_passwords_that_dont_match_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The second password must be the same as the first, so a typo can't lock the project for good."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     fake_getpass(monkeypatch, [PROJECT_PASSWORD, PROJECT_PASSWORD + "x"])
     with pytest.raises(ValueError, match="The passwords don't match"):
         Menu().create_project_menu()
@@ -166,7 +251,7 @@ def test_create_project_never_shows_the_password(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """The project password isn't printed, and no file in the project contains it."""
-    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "q"])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", "", "q"])
     Menu().create_project_menu()
     captured = capsys.readouterr()
     assert PROJECT_PASSWORD not in captured.out + captured.err
@@ -179,7 +264,7 @@ def test_create_project_from_the_start_menu(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """Closing the new project returns to the start menu."""
-    fake_input(monkeypatch, ["1", "office", str(tmp_path), "", "", "q", "q"])
+    fake_input(monkeypatch, ["1", "office", str(tmp_path), "", "", "", "q", "q"])
     Menu().run()
     out = capsys.readouterr().out
     assert out.count("Start menu") == 2
@@ -210,7 +295,7 @@ def test_create_project_with_bad_port_creates_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, port: str
 ) -> None:
     """A port that isn't a whole number from 1 to 65535 is refused, and no folder is made."""
-    fake_input(monkeypatch, ["office", str(tmp_path), port, ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), port, "", ""])
     with pytest.raises(ValueError):
         Menu().create_project_menu()
     assert list(tmp_path.iterdir()) == []
@@ -219,7 +304,7 @@ def test_create_project_with_bad_port_creates_nothing(
 def test_create_project_over_an_existing_one_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """An existing project folder is never overwritten."""
     Project.create(tmp_path / "office", ProjectConfig("office", ssh_port=2222), PROJECT_PASSWORD)
-    fake_input(monkeypatch, ["office", str(tmp_path), "", ""])
+    fake_input(monkeypatch, ["office", str(tmp_path), "", "", ""])
     with pytest.raises(FileExistsError):
         Menu().create_project_menu()
     assert Project.load(tmp_path / "office", PROJECT_PASSWORD).config.ssh_port == 2222
@@ -242,9 +327,9 @@ def test_project_menu_refuses_other_choices(
     """Only the listed choices work in the project menu."""
     menu = Menu()
     menu.project = Project.create(tmp_path / "office", ProjectConfig("office"), PROJECT_PASSWORD)
-    fake_input(monkeypatch, ["5", "q"])
+    fake_input(monkeypatch, ["6", "q"])
     menu.project_menu()
-    assert "Please type 1, 2, 3, 4 or q." in capsys.readouterr().err
+    assert "Please type 1, 2, 3, 4, 5 or q." in capsys.readouterr().err
     assert menu.project is None
 
 
@@ -322,16 +407,15 @@ def test_show_hosts_without_hosts(
 def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], saved: Project) -> None:
     """Each host is a row with - for what isn't read yet, and no password appears anywhere."""
     saved.add_host(Host("192.0.2.12", "admin", "fake-login-2", hostname="SW2", enable_password="fake-enable",
-                        privilege_level=15, accept_unknown_host_key=True))
+                        privilege_level=15))
     menu = Menu()
     menu.project = saved
     menu.show_hosts()
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
-    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Accept", "unknown",
-                                "key"]
-    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set", "no"]
-    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set", "yes"]
+    assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Connected"]
+    assert lines[2].split() == ["1", "192.0.2.11", "auditor", "-", "-", "not", "set", "not", "checked"]
+    assert lines[3].split() == ["2", "192.0.2.12", "admin", "SW2", "15", "set", "not", "checked"]
     for password in ["fake-login", "fake-enable"]:  # fake-login is also part of fake-login-2
         assert password not in captured.out + captured.err
 
@@ -347,12 +431,11 @@ def test_project_menu_shows_hosts(
     assert out.count("Project: office") == 2
 
 
-@pytest.mark.parametrize("answer, accept", [("", False), ("n", False), ("N", False), ("y", True), (" Y ", True)])
 def test_add_host_saves_it(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project, answer: str, accept: bool
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
 ) -> None:
-    """The new host is added and saved, Enter means no, and the password is never printed."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", answer])
+    """The new host is added and saved, and the password is never printed."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", ""])
     menu = Menu()
     menu.project = saved
@@ -361,16 +444,15 @@ def test_add_host_saves_it(
     assert "Added host 192.0.2.20" in captured.out
     assert "fake-new-login" not in captured.out + captured.err
     reloaded = Project.load(saved.path, PROJECT_PASSWORD)
-    assert reloaded.hosts[-1] == Host("192.0.2.20", "admin", "fake-new-login", accept_unknown_host_key=accept)
+    assert reloaded.hosts[-1] == Host("192.0.2.20", "admin", "fake-new-login")
 
 
 @pytest.mark.parametrize(
     "answers, password, message",
     [
-        (["192.0.2.999", "admin", ""], "fake-new-login", "Invalid IPv4 address"),
-        (["192.0.2.11", "admin", ""], "fake-new-login", "already exists"),  # the IP of the saved host
-        (["192.0.2.20", "admin", ""], "", "SSH password cannot be empty"),
-        (["192.0.2.20", "admin", "yes"], "fake-new-login", "is not y or n"),
+        (["192.0.2.999", "admin"], "fake-new-login", "Invalid IPv4 address"),
+        (["192.0.2.11", "admin"], "fake-new-login", "already exists"),  # the IP of the saved host
+        (["192.0.2.20", "admin"], "", "SSH password cannot be empty"),
     ],
 )
 def test_add_host_with_a_bad_answer_adds_nothing(
@@ -391,7 +473,7 @@ def test_add_host_with_an_enable_password_saves_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
 ) -> None:
     """A typed enable password is stored with the host and never printed."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", "fake-new-enable"])
     menu = Menu()
     menu.project = saved
@@ -406,7 +488,7 @@ def test_add_host_without_an_enable_password_stores_none(
     monkeypatch: pytest.MonkeyPatch, saved: Project
 ) -> None:
     """Enter at the enable password means the host has none: None, not an empty string."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", ""])
     menu = Menu()
     menu.project = saved
@@ -418,7 +500,7 @@ def test_add_host_with_a_line_break_in_the_enable_password_adds_nothing(
     monkeypatch: pytest.MonkeyPatch, saved: Project
 ) -> None:
     """A control character in the enable password is refused, and the message doesn't show the password."""
-    fake_input(monkeypatch, ["192.0.2.20", "admin", ""])
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
     fake_getpass(monkeypatch, ["fake-new-login", "fake-enable\nreload"])
     menu = Menu()
     menu.project = saved
@@ -943,3 +1025,379 @@ def test_choose_from_enum_asks_again(monkeypatch: pytest.MonkeyPatch, capsys: py
     fake_input(monkeypatch, ["0", "6", "abc", "²", "-1", "5"])
     assert Menu().choose_from_enum("Category", LogCategory) == LogCategory.MISC
     assert capsys.readouterr().err.count("Please type a number from 1 to 5, or press Enter.") == 5
+
+
+def test_confirm_host_key_shows_the_ip_and_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The user sees which device and which key they are asked to trust."""
+    fake_input(monkeypatch, ["n"])
+    Menu().confirm_host_key("192.0.2.11", "SHA256:abc123")
+    out = capsys.readouterr().out
+    assert "192.0.2.11" in out
+    assert "SHA256:abc123" in out
+
+
+@pytest.mark.parametrize("answer, trusted", [("y", True), ("Y", True), (" y ", True), ("n", False), ("", False)])
+def test_confirm_host_key_trusts_only_y(monkeypatch: pytest.MonkeyPatch, answer: str, trusted: bool) -> None:
+    """y trusts, Enter and n don't."""
+    fake_input(monkeypatch, [answer])
+    assert Menu().confirm_host_key("192.0.2.11", "SHA256:abc123") is trusted
+
+
+def test_confirm_host_key_asks_again_after_a_wrong_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wrong answer doesn't raise: it runs inside the SSH connect, so it asks again."""
+    fake_input(monkeypatch, ["yes", "y"])
+    assert Menu().confirm_host_key("192.0.2.11", "SHA256:abc123") is True
+    assert "Please type y or n." in capsys.readouterr().err
+
+
+def test_project_menu_checks_connectivity_and_shows_the_count(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """Opening the project menu checks every host once, and the menu shows how many logged in."""
+    connectivity.failing = {"192.0.2.12": "Could not connect to 192.0.2.12: TCP connection to device failed."}
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    assert len(connectivity.calls) == 1
+    assert "1. Show hosts (1 connected, 1 not)" in capsys.readouterr().out
+
+
+def test_project_menu_passes_the_menus_confirm_function(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, connectivity: ConnectivityRecorder
+) -> None:
+    """The check gets confirm_host_key itself (not called), so it can ask about new devices."""
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    assert connectivity.calls == [two_hosts.confirm_host_key]
+
+
+def test_a_failed_check_shows_an_error_and_keeps_the_project_open(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """An OSError from the check (hosts.enc locked) is shown, and the project menu still appears."""
+    connectivity.error = OSError("hosts.enc is locked")
+    fake_input(monkeypatch, ["q"])
+    two_hosts.project_menu()
+    captured = capsys.readouterr()
+    assert "Error: hosts.enc is locked" in captured.err
+    assert "Project: office" in captured.out
+
+
+def test_add_host_checks_connectivity_again(
+    monkeypatch: pytest.MonkeyPatch, saved: Project, connectivity: ConnectivityRecorder
+) -> None:
+    """After adding, every host is checked, so the new one is in the count."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-new-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    assert len(connectivity.calls) == 1
+    assert menu.project.connectivity == {"192.0.2.11": None, "192.0.2.20": None}
+
+
+def test_add_host_shows_why_the_new_host_could_not_connect(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    saved: Project,
+    connectivity: ConnectivityRecorder,
+) -> None:
+    """A wrong password is shown right away, not only in the log. The host is still added."""
+    reason = "Could not connect to 192.0.2.20: Authentication to device failed."
+    connectivity.failing = {"192.0.2.20": reason}
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-wrong-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    captured = capsys.readouterr()
+    assert reason in captured.err
+    assert "Added host 192.0.2.20" in captured.out
+
+
+def test_add_host_that_connects_shows_no_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], saved: Project
+) -> None:
+    """Nothing is printed on stderr when the new host logs in."""
+    fake_input(monkeypatch, ["192.0.2.20", "admin"])
+    fake_getpass(monkeypatch, ["fake-new-login", ""])
+    menu = Menu()
+    menu.project = saved
+    menu.add_host_menu()
+    assert capsys.readouterr().err == ""
+
+
+def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """OK for a host that logged in, the reason for one that didn't, in the last column."""
+    reason = "Could not connect to 192.0.2.12: Authentication to device failed."
+    two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
+    two_hosts.show_hosts()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].endswith("OK")
+    assert lines[3].endswith(reason)
+
+
+def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """A reason can hold device text: a line break in it can't start a fake row."""
+    two_hosts.project.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
+    two_hosts.show_hosts()
+    out = capsys.readouterr().out
+    assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
+    assert "\nfake row" not in out  # no real line break before it
+
+
+def use_advisory_folder(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Point both the menu and check() at folder for the advisory data, never the real ~/.netaudit."""
+    monkeypatch.setattr(netaudit.menu, "ADVISORIES_FOLDER", folder)  # for the "No advisory data" message
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)  # where check() loads the index
+
+
+def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    use_advisory_folder(monkeypatch, tmp_path)
+    two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    two_hosts.static_scan_menu()
+    assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
+
+
+def test_static_scan_menu_without_advisory_data_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """No index.json: the scan still runs, and the menu says known vulnerabilities weren't checked."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    use_advisory_folder(monkeypatch, tmp_path)
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.static_scan_menu()
+    assert "No advisory data yet: known vulnerabilities were not checked." in capsys.readouterr().out
+
+
+def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """With an index.json, the advisories reach the rule: a device on an affected version gets a finding."""
+    advisory_folder = tmp_path / "advisories"
+    (advisory_folder / "csaf" / "2026").mkdir(parents=True)
+    sample = Path(__file__).parent / "samples" / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json"
+    shutil.copy(sample, advisory_folder / "csaf" / "2026" / sample.name)
+    build_index(advisory_folder)
+    output = "Cisco IOS Software [IOSXE], Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 16.9.1, RELEASE"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: scan)
+    use_advisory_folder(monkeypatch, advisory_folder)
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.static_scan_menu()
+    out = capsys.readouterr().out
+    assert "No advisory data" not in out
+    assert "known-vulnerability" in out
+
+
+def test_static_scan_menu_without_connected_hosts_scans_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """With nothing OK (or nothing checked), there is no scan."""
+    monkeypatch.setattr(Project, "run_static_scan", lambda project: pytest.fail("must not scan"))
+    two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
+    two_hosts.static_scan_menu()
+    assert "No connected hosts to scan." in capsys.readouterr().out
+
+
+def test_scan_menu_runs_a_static_scan_then_goes_back(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Choice 1 runs the static scan, the scan menu comes back, and q returns."""
+    calls: list[str] = []
+    monkeypatch.setattr(Menu, "static_scan_menu", lambda menu: calls.append("static"))
+    fake_input(monkeypatch, ["1", "q"])
+    two_hosts.scan_menu()
+    assert calls == ["static"]
+    assert capsys.readouterr().out.count("Static scan") == 2
+
+
+def test_scan_menu_refuses_other_choices(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Only the listed choices work."""
+    fake_input(monkeypatch, ["2", "q"])
+    two_hosts.scan_menu()
+    assert "Please type 1 or q." in capsys.readouterr().err
+
+
+def test_project_menu_opens_the_scan_menu(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """Choice 5 opens the scan menu, and q there goes back to the project menu."""
+    fake_input(monkeypatch, ["5", "q", "q"])
+    two_hosts.project_menu()
+    out = capsys.readouterr().out
+    assert "1. Static scan" in out
+    assert out.count("Project: office") == 2
+
+
+def test_print_findings_shows_every_field(capsys: pytest.CaptureFixture[str]) -> None:
+    """TEMPORARY print_findings: every field of every finding, the fix line by line."""
+    scan = StaticScan()
+    scan.findings = [
+        Finding(
+            rule="config-register",
+            host_ip="192.0.2.11",
+            severity=Severity.HIGH,
+            problem="The configuration register is 0x2142",
+            fix="configure terminal\n config-register 0x2102",
+            origin_command="show version",
+        )
+    ]
+    Menu().print_findings(scan)
+    out = capsys.readouterr().out
+    for text in ["HIGH", "config-register", "192.0.2.11", "(the whole device)", "show version",
+                 "The configuration register is 0x2142", "    configure terminal", "     config-register 0x2102"]:
+        assert text in out
+
+
+def test_print_findings_without_findings(capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty list says so."""
+    Menu().print_findings(StaticScan())
+    assert "No findings." in capsys.readouterr().out
+
+
+def missing(fake_cisco: FakeCisco, count: int) -> None:
+    """Make the check find count advisory files to download."""
+    paths = []
+    for number in range(count):
+        paths.append(f"2026/cisco-sa-test-{number}.json")
+    fake_cisco.changes = AdvisoryChanges(changes_data=b"", paths=paths, bad_lines=[])
+
+
+def add_sample_advisory(folder: Path) -> None:
+    """Put the real IOS XE sample in folder/csaf, so building the index gives one advisory."""
+    (folder / "csaf" / "2026").mkdir(parents=True)
+    sample = Path(__file__).parent / "samples" / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json"
+    shutil.copy(sample, folder / "csaf" / "2026" / sample.name)
+
+
+def test_advisory_menu_with_nothing_out_of_date_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, fake_cisco: FakeCisco
+) -> None:
+    """Nothing to download: no question, no update."""
+    fake_input(monkeypatch, [])  # any input() would raise StopIteration
+    Menu().advisory_menu()
+    assert fake_cisco.updates == []
+
+
+def test_advisory_menu_updates_on_y(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """Out of date, y: the update gets exactly what the check found, then the count is shown."""
+    missing(fake_cisco, 37)
+    add_sample_advisory(fake_cisco.folder)
+    fake_input(monkeypatch, ["y"])
+    Menu().advisory_menu()
+    out = capsys.readouterr().out
+    assert "37 Cisco advisories out of date." in out
+    assert fake_cisco.updates == [fake_cisco.changes]
+    assert "1 Cisco advisories up to date." in out
+
+
+@pytest.mark.parametrize("answer", ["n", "", "N"])
+def test_advisory_menu_updates_nothing_on_n_or_enter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco, answer: str
+) -> None:
+    """No is the default: nothing is downloaded, and the advisories already there are counted."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, [answer])
+    Menu().advisory_menu()
+    out = capsys.readouterr().out
+    assert fake_cisco.updates == []
+    assert "Advisory data not updated." in out
+    assert "0 Cisco advisories loaded. 3 out of date." in out
+
+
+def test_advisory_menu_first_run_with_n_says_there_is_no_data(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """No index.json yet and the user says no: no crash, the menu says vulnerabilities can't be checked."""
+    (fake_cisco.folder / "index.json").unlink()
+    missing(fake_cisco, 2900)
+    fake_input(monkeypatch, ["n"])
+    Menu().advisory_menu()
+    assert "No advisory data yet: known vulnerabilities can't be checked." in capsys.readouterr().out
+
+
+def test_advisory_menu_with_another_answer_updates_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """An answer that isn't y or n is refused on stderr, and nothing is downloaded."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, ["yes"])
+    Menu().advisory_menu()
+    assert "'yes' is not y or n. Advisory data not updated." in capsys.readouterr().err
+    assert fake_cisco.updates == []
+
+
+def test_run_carries_on_when_an_advisory_download_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """A download fails after y: run shows the error, and the start menu still works."""
+    missing(fake_cisco, 3)
+    fake_cisco.update_error = OSError("timed out")
+    fake_input(monkeypatch, ["y", "q"])
+    Menu().run()
+    captured = capsys.readouterr()
+    assert "Loading/Downloading advisory data failed: timed out" in captured.err
+    assert captured.out.endswith("Bye\n")
+
+
+def test_advisory_menu_passes_its_progress_function(monkeypatch: pytest.MonkeyPatch, fake_cisco: FakeCisco) -> None:
+    """On y, update_advisories gets the menu's show_download_progress, so the download shows progress."""
+    missing(fake_cisco, 3)
+    fake_input(monkeypatch, ["y"])
+    menu = Menu()
+    menu.advisory_menu()
+    assert fake_cisco.progress == menu.show_download_progress
+
+
+@pytest.mark.parametrize(
+    ("done", "total", "printed"),
+    [(1, 250, False), (100, 250, True), (199, 250, False), (200, 250, True), (250, 250, True), (37, 37, True)],
+)
+def test_show_download_progress_prints_every_100th_and_the_last(
+    capsys: pytest.CaptureFixture[str], done: int, total: int, printed: bool
+) -> None:
+    """Only every PROGRESS_EVERY files and the last file print a line."""
+    Menu().show_download_progress(done, total)
+    assert (f"Downloaded {done}/{total} advisory files." in capsys.readouterr().out) == printed
+
+
+def test_run_checks_the_advisory_data_once_before_the_start_menu(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check runs at program start only, not every time the start menu comes back."""
+    calls = []
+    monkeypatch.setattr(Menu, "advisory_menu", lambda self: calls.append("check"))
+    fake_input(monkeypatch, ["9", "q"])  # the start menu twice
+    Menu().run()
+    assert calls == ["check"]
+
+
+def test_run_carries_on_when_the_advisory_check_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_cisco: FakeCisco
+) -> None:
+    """No internet: the error is shown once, and the start menu still works."""
+    fake_cisco.check_error = OSError("timed out")
+    fake_input(monkeypatch, ["q"])
+    Menu().run()
+    captured = capsys.readouterr()
+    assert "Loading/Downloading advisory data failed: timed out" in captured.err
+    assert "1. Create project" in captured.out
+    assert captured.out.endswith("Bye\n")

@@ -1,20 +1,27 @@
 """Tests for netaudit/project.py."""
 
+import base64
 import json
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+import paramiko
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from netmiko.exceptions import ReadTimeout
 
 from conftest import PROJECT_PASSWORD
+from netaudit import connection as connection_module
 from netaudit import project as project_module
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
-from netaudit.log import LogLevel, ProjectLog
+from netaudit.log import LogCategory, LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.scans.scans import COMMAND_FAILED, SCAN_TYPES, Scan, StaticScan
 
 
 # Every test in this file creates projects with tiny Argon2 settings (see conftest.py).
@@ -37,6 +44,20 @@ def test_config_has_default_settings() -> None:
     assert config.name == "office"
     assert config.ssh_port == 22
     assert config.ssh_timeout == 10
+    assert config.accept_unknown_host_keys is False  # trusting unknown devices must be chosen
+
+
+@pytest.mark.parametrize("value", ["yes", "True", 1, 0, None])
+def test_accept_unknown_host_keys_must_be_a_bool(value: object) -> None:
+    """Only True and False: anything else, as from a damaged config.enc, is refused."""
+    with pytest.raises(ValueError, match="Accept unknown host keys"):
+        ProjectConfig("office", accept_unknown_host_keys=value)  # type: ignore[arg-type]
+
+
+def test_accept_unknown_host_keys_survives_save_and_load(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """True is saved in config.enc and loaded back as True."""
+    ProjectConfig("office", accept_unknown_host_keys=True).save(tmp_path / "config.enc", enc_handler)
+    assert ProjectConfig.load(tmp_path / "config.enc", enc_handler).accept_unknown_host_keys is True
 
 
 def test_each_config_gets_its_own_created_time() -> None:
@@ -190,24 +211,27 @@ def test_available_commands_survive_save_and_load(
     assert created.hosts[0].available_commands == commands
 
 
-def test_accept_unknown_host_key_survives_save_and_load(created: Project, host: Host) -> None:
-    """True is saved and loaded back as True."""
-    host.accept_unknown_host_key = True
+def test_ssh_host_public_key_survives_save_and_load(created: Project, host: Host) -> None:
+    """A stored device key is saved in hosts.enc and loaded back, so the next connection can compare it."""
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILXn3Hs0KR+nnYaizLQC/nWHbFC0nEARO5iYEhJYzrhv"
+    host.ssh_host_public_key = key
     created.hosts = [host]
     created.save_hosts()
+    created.hosts = []
     created.load_hosts()
-    assert created.hosts[0].accept_unknown_host_key is True
+    assert created.hosts[0].ssh_host_public_key == key
 
 
-def test_hosts_saved_without_accept_unknown_host_key_load_as_false(created: Project) -> None:
-    """A hosts.enc from before the field existed still loads, and trusts no unknown key."""
+def test_hosts_with_the_old_accept_field_are_damaged(created: Project) -> None:
+    """The setting moved to ProjectConfig, so a hosts.enc that still has it on a host doesn't load."""
     write_encrypted(
         created.path / "hosts.enc",
-        '[{"ip": "192.0.2.11", "ssh_username": "auditor", "ssh_password": "fake-login"}]',
+        '[{"ip": "192.0.2.11", "ssh_username": "auditor", "ssh_password": "fake-login",'
+        ' "accept_unknown_host_key": true}]',
         created.enc_handler,
     )
-    created.load_hosts()
-    assert created.hosts[0].accept_unknown_host_key is False
+    with pytest.raises(ValueError, match="hosts.enc is damaged"):
+        created.load_hosts()
 
 
 def test_load_hosts_without_a_file_gives_no_hosts(created: Project, host: Host) -> None:
@@ -350,6 +374,42 @@ def test_scan_file_cannot_call_other_functions(
     with pytest.raises(ValueError):
         created.load_scans()
     assert calls == []
+
+
+def test_load_scans_restores_a_static_scan(created: Project) -> None:
+    """A StaticScan comes back as a StaticScan with the same outputs and errors."""
+    outputs = {"192.0.2.11": {"show version": "Cisco IOS Software"}}
+    errors = {"192.0.2.12": "Timed out"}
+    StaticScan(outputs=outputs, errors=errors).write(created.path / "scans", created.enc_handler)
+    created.load_scans()
+    loaded = created.scans[0]
+    assert isinstance(loaded, StaticScan)
+    assert loaded.outputs == outputs
+    assert loaded.errors == errors
+
+
+def test_add_scan_writes_keeps_and_logs_it(created: Project) -> None:
+    """An added scan is a file in scans/, in memory, in the log, and back after loading."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Cisco IOS Software"}})
+    path = created.add_scan(scan)
+    assert path.parent == created.path / "scans" and path.is_file()
+    assert created.scans == [scan]
+    last = created.log.entries[-1]
+    assert last.message == f"StaticScan: 1 hosts, 0 could not connect, 0 commands failed, saved as {path.name}"
+    assert last.category == LogCategory.SCAN
+    loaded = Project.load(created.path, PROJECT_PASSWORD).scans
+    assert len(loaded) == 1 and isinstance(loaded[0], StaticScan)
+    assert loaded[0].outputs == scan.outputs
+
+
+def test_add_scan_that_cant_be_written_is_not_kept_or_logged(created: Project) -> None:
+    """If the file can't be written, memory and log stay as they were."""
+    entries_before = len(created.log.entries)
+    created.path = created.path / "missing"  # writing now fails: scans/ can't be made in a missing folder
+    with pytest.raises(OSError):
+        created.add_scan(StaticScan())
+    assert created.scans == []
+    assert len(created.log.entries) == entries_before
 
 
 def test_load_scans_twice_does_not_duplicate(created: Project) -> None:
@@ -634,6 +694,62 @@ def test_remove_host_that_cant_be_saved_is_put_back(created: Project, host: Host
     assert created.hosts == [host, second]
 
 
+def new_key_text() -> str:
+    """Return a new, valid Ed25519 public key as Host stores it: "ssh-ed25519 AAAA..."."""
+    public_key = Ed25519PrivateKey.generate().public_key()
+    return public_key.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+
+
+def test_set_host_key_stores_saves_and_logs_it(created: Project, host: Host) -> None:
+    """The key is on the host, in hosts.enc, and logged as a SECURITY event."""
+    created.add_host(host)
+    key = new_key_text()
+    created.set_host_key("192.0.2.11", key)
+    assert host.ssh_host_public_key == key
+    assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
+    last = created.log.entries[-1]
+    assert last.message == "Stored SSH host key of 192.0.2.11 (ssh-ed25519)"
+    assert last.category == LogCategory.HOST
+    assert last.level == LogLevel.SECURITY
+
+
+def test_set_host_key_of_unknown_ip_raises(created: Project, host: Host) -> None:
+    """There must be a host to store the key on."""
+    created.add_host(host)
+    with pytest.raises(ValueError, match="No host"):
+        created.set_host_key("192.0.2.99", new_key_text())
+
+
+def test_set_host_key_never_replaces_a_stored_key(created: Project, host: Host) -> None:
+    """A second key for the same host is refused, and the first one is kept."""
+    created.add_host(host)
+    first = new_key_text()
+    created.set_host_key("192.0.2.11", first)
+    with pytest.raises(ValueError, match="already has a stored host key"):
+        created.set_host_key("192.0.2.11", new_key_text())
+    assert host.ssh_host_public_key == first
+
+
+@pytest.mark.parametrize("key", ["not a key", "ssh-dss AAAAB3NzaC1kc3M=", ""])
+def test_set_host_key_refuses_an_invalid_key(created: Project, host: Host, key: str) -> None:
+    """Assigning skips Host.__post_init__, so set_host_key checks the key itself."""
+    created.add_host(host)
+    with pytest.raises(ValueError, match="Invalid SSH host public key"):
+        created.set_host_key("192.0.2.11", key)
+    assert host.ssh_host_public_key is None
+
+
+def test_set_host_key_that_cant_be_saved_is_taken_off(created: Project, host: Host) -> None:
+    """If hosts.enc can't be written, the host has no key in memory either, and nothing is logged."""
+    created.add_host(host)
+    entries_before = len(created.log.entries)
+    created.path = created.path / "missing"  # saving now fails
+    with pytest.raises(OSError):
+        created.set_host_key("192.0.2.11", new_key_text())
+    assert host.ssh_host_public_key is None
+    assert len(created.log.entries) == entries_before
+
+
 def test_load_hosts_with_duplicate_ips_raises(created: Project, host: Host) -> None:
     """A hosts.enc edited to have the same IP twice doesn't load."""
     created.hosts = [host, Host("192.0.2.11", "other", "fake-other")]
@@ -711,3 +827,182 @@ def test_load_of_damaged_project_names_the_file(created: Project) -> None:
     (created.path / "hosts.enc").write_text("broken", encoding="utf-8")
     with pytest.raises(ValueError, match="hosts.enc is damaged"):
         Project.load(created.path, PROJECT_PASSWORD)
+
+
+class FakeDevices:
+    """Stands in for NetauditSSH: devices that log in fine, unless their IP is in failing.
+
+    A device with a key offers it to the HostKeyPolicy, as Paramiko would at the first connection."""
+
+    failing: set[str] = set()  # IPs whose login fails
+    keys: dict[str, str] = {}  # IP -> the key text that device sends
+    failing_commands: set[str] = set()  # IPs where every command times out
+
+    def __init__(self, host_key_policy: Any, **netmiko_args: Any) -> None:
+        """Offer the device's key to the policy, then fail or succeed."""
+        ip = netmiko_args["host"]
+        if ip in self.keys:
+            key_type, key_data = self.keys[ip].split(" ")
+            key = paramiko.PKey.from_type_string(key_type, base64.b64decode(key_data))
+            host_key_policy.missing_host_key(paramiko.SSHClient(), ip, key)
+        if ip in self.failing:
+            raise OSError("Socket is closed")
+        self.ip = ip
+
+    def send_command(self, command: str) -> str:
+        """Answer with made-up output, or time out on a device in failing_commands."""
+        if self.ip in self.failing_commands:
+            raise ReadTimeout("Pattern not detected")
+        return f"output of {command} on {self.ip}"
+
+    def disconnect(self) -> None:
+        """Nothing to close."""
+
+
+@pytest.fixture
+def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
+    """Make Connection log in to FakeDevices instead of the network. Each test starts with none failing."""
+    monkeypatch.setattr(FakeDevices, "failing", set())
+    monkeypatch.setattr(FakeDevices, "keys", {})
+    monkeypatch.setattr(FakeDevices, "failing_commands", set())
+    monkeypatch.setattr(connection_module, "NetauditSSH", FakeDevices)
+    return FakeDevices
+
+
+def test_check_connectivity_with_every_host_reachable(created: Project, host: Host, fake_devices: Any) -> None:
+    """Every host is None (OK), and nothing is logged as a warning."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    entries_before = len(created.log.entries)
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None, "192.0.2.12": None}
+    assert len(created.log.entries) == entries_before
+
+
+def test_check_connectivity_records_a_failed_host_and_goes_on(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The failed host gets its reason and a WARNING, and the next host is still checked."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    fake_devices.failing = {"192.0.2.11"}
+    created.check_connectivity(None)
+    assert created.connectivity == {
+        "192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed",
+        "192.0.2.12": None,
+    }
+    last = created.log.entries[-1]
+    assert last.message == "Could not connect to 192.0.2.11: Socket is closed"
+    assert last.level == LogLevel.WARNING
+
+
+def test_check_connectivity_stores_a_key_trusted_on_the_way(created: Project, host: Host, fake_devices: Any) -> None:
+    """A first-time key the user trusts is stored on the host and in hosts.enc."""
+    created.add_host(host)
+    key = new_key_text()
+    fake_devices.keys = {"192.0.2.11": key}
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity == {"192.0.2.11": None}
+    assert host.ssh_host_public_key == key
+    assert Project.load(created.path, PROJECT_PASSWORD).hosts[0].ssh_host_public_key == key
+
+
+def test_check_connectivity_doesnt_store_a_key_when_the_login_fails(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The key is trusted first, but the login fails after: not stored, so it is asked again next time."""
+    created.add_host(host)
+    fake_devices.keys = {"192.0.2.11": new_key_text()}
+    fake_devices.failing = {"192.0.2.11"}
+    created.check_connectivity(lambda ip, fingerprint: True)
+    assert created.connectivity["192.0.2.11"] is not None
+    assert host.ssh_host_public_key is None
+
+
+def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devices: Any) -> None:
+    """An IP from an earlier check that isn't a host any more is gone after the next check."""
+    created.add_host(host)
+    created.connectivity = {"192.0.2.99": None}
+    created.check_connectivity(None)
+    assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) -> None:
+    """A removed host isn't counted as connected or not any more."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
+    created.remove_host("192.0.2.12")
+    assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_run_static_scan_collects_from_every_host_and_saves_it(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """Each host's output is in the scan, the scan is saved and kept, and its summary is logged."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}
+    scan = created.run_static_scan()
+    assert scan.outputs == {
+        "192.0.2.11": {"show version": "output of show version on 192.0.2.11"},
+        "192.0.2.12": {"show version": "output of show version on 192.0.2.12"},
+    }
+    assert scan.errors == {}
+    assert created.scans == [scan]
+    assert scan.path is not None and scan.path.is_file()
+    assert created.log.entries[-1].message.startswith("StaticScan: 2 hosts, 0 could not connect, 0 commands failed")
+
+
+def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """The failed host goes in errors with a WARNING, and the next host is still scanned."""
+    second = Host("192.0.2.12", "auditor", "fake-login")
+    created.add_host(host)
+    created.add_host(second)
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}  # it was up at the check, down at the scan
+    fake_devices.failing = {"192.0.2.11"}
+    scan = created.run_static_scan()
+    assert scan.errors == {"192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed"}
+    assert list(scan.outputs) == ["192.0.2.12"]
+    warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
+    assert [entry.message for entry in warnings] == ["Could not connect to 192.0.2.11: Socket is closed"]
+    assert warnings[0].category == LogCategory.SCAN
+
+
+def test_run_static_scan_keeps_a_failed_command_in_outputs(created: Project, host: Host, fake_devices: Any) -> None:
+    """A command that times out is stored with COMMAND_FAILED, gets a WARNING, and isn't a connection error."""
+    created.add_host(host)
+    created.connectivity = {"192.0.2.11": None}
+    fake_devices.failing_commands = {"192.0.2.11"}
+    scan = created.run_static_scan()
+    assert scan.outputs["192.0.2.11"]["show version"].startswith(COMMAND_FAILED)
+    assert scan.errors == {}
+    warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].message.startswith("Stopped collecting from 192.0.2.11:")
+
+
+def test_run_static_scan_never_asks_about_host_keys(created: Project, host: Host, fake_devices: Any) -> None:
+    """A device whose key isn't stored is refused, not asked about: that is check_connectivity's job."""
+    created.add_host(host)
+    fake_devices.keys = {"192.0.2.11": new_key_text()}
+    created.connectivity = {"192.0.2.11": None}
+    scan = created.run_static_scan()
+    assert "192.0.2.11" in scan.errors
+    assert host.ssh_host_public_key is None
+
+
+def test_run_static_scan_scans_only_the_hosts_that_connected(created: Project, host: Host, fake_devices: Any) -> None:
+    """A host that failed the check, or was never checked, isn't scanned."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    created.add_host(Host("192.0.2.13", "auditor", "fake-login"))
+    created.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}  # .13 was never checked
+    scan = created.run_static_scan()
+    assert list(scan.outputs) == ["192.0.2.11"]
+    assert scan.errors == {}

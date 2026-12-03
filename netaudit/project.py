@@ -6,10 +6,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from datetime import datetime
 
+from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Connection
 from netaudit.enc_handler import EncHandler
-from netaudit.host import Host
+from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
 
 
 # The folders every project has. Create makes them, load warns about missing ones.
@@ -36,6 +37,9 @@ class ProjectConfig:
     name: str
     ssh_port: int = 22
     ssh_timeout: int = 10
+    # True: when SSH meets a device whose public key isn't stored yet, trust it without asking the user.
+    # A key that changed since it was stored is always refused, whatever this says (could be a MITM).
+    accept_unknown_host_keys: bool = False
     created_time: str = field(default_factory=current_timestamp)
 
     def __post_init__(self) -> None:
@@ -49,6 +53,9 @@ class ProjectConfig:
             raise ValueError(f"SSH port must be a whole number from 1 to 65535, got {self.ssh_port!r}")
         if type(self.ssh_timeout) is not int or not 1 <= self.ssh_timeout <= 300:
             raise ValueError(f"SSH timeout must be a whole number of seconds from 1 to 300, got {self.ssh_timeout!r}")
+        # type() is not bool, so "yes" or 1 in a config.enc is refused instead of being taken as true
+        if type(self.accept_unknown_host_keys) is not bool:
+            raise ValueError(f"Accept unknown host keys must be True or False, got {self.accept_unknown_host_keys!r}")
         if not isinstance(self.created_time, str):
             raise ValueError(f"Created time must be text, got {self.created_time!r}")
         try:
@@ -94,6 +101,8 @@ class Project:
     scans: list[Scan] = field(default_factory=list)
     log: ProjectLog = field(init=False)  # made from path in __post_init__, not given by the caller
     issues: dict[ProjectIssue, list[str]] = field(default_factory=dict)  # found by load, cleared when fixed
+    # IP -> None if logging in worked, else why not. Filled by check_connectivity, in memory only, never saved.
+    connectivity: dict[str, str | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Attach the project's log. This doesn't touch the disk."""
@@ -161,7 +170,90 @@ class Project:
             self.hosts.insert(index, host)
             raise
         self.log.write(LogEntry(f"Removed host {ip}", LogCategory.HOST), self.enc_handler)
+        self.connectivity.pop(ip, None)  # a removed host isn't connected or not any more
         return host
+
+    def set_host_key(self, ip: str, key: str) -> None:
+        """Store the SSH host public key of a device trusted at its first connection, and save the hosts.
+
+        Raises ValueError if no host has this IP, if the host already has a stored key, or if key isn't a
+        valid "type base64" key. A stored key is never replaced here: a changed key may be a man-in-the-middle.
+        If saving fails, the key is taken off again, so memory and file still match."""
+        for host in self.hosts:
+            if host.ip == ip:
+                break
+        else:
+            raise ValueError(f"No host with IP {ip!r}")
+        if host.ssh_host_public_key is not None:
+            raise ValueError(f"Host {ip} already has a stored host key, and it is never replaced")
+        if not is_valid_host_public_key(key):  # assigning a field doesn't run Host.__post_init__, so check here
+            raise ValueError(f"Invalid SSH host public key for {ip}")
+        host.ssh_host_public_key = key
+        try:
+            self.save_hosts()
+        except OSError:
+            host.ssh_host_public_key = None
+            raise
+        key_type = key.split(" ")[0]  # e.g. "ssh-ed25519"
+        self.log.write(
+            LogEntry(f"Stored SSH host key of {ip} ({key_type})", LogCategory.HOST, LogLevel.SECURITY),
+            self.enc_handler,
+        )
+
+    def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> None:
+        """Log in to every host, one at a time, and close again.
+
+        self.connectivity then holds each host's IP with None if logging in worked, else why it failed.
+
+        confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
+        on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
+        in the log with the reason."""
+        self.connectivity = {}  # start fresh: only the hosts there are now
+        for host in self.hosts:
+            try:
+                with Connection(
+                    host,
+                    self.config.ssh_port,
+                    self.config.ssh_timeout,
+                    self.config.accept_unknown_host_keys,
+                    confirm_host_key,
+                ) as connection:  # logging in is the test
+                    if connection.new_host_public_key is not None:
+                        self.set_host_key(host.ip, connection.new_host_public_key)
+                self.connectivity[host.ip] = None
+            except ConnectFailed as error:
+                self.connectivity[host.ip] = str(error)
+                self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+
+    def run_static_scan(self) -> StaticScan:
+        """Collect from each host that logged in at the last check_connectivity, save the scan, and return it.
+
+        Never asks about host keys (no confirm function): run check_connectivity first, which stores them.
+        A host that can't be connected to goes in scan.errors. A failed command is stored in outputs by
+        collect and stops that host. Both get a WARNING in the log, and the scan goes on to the next host."""
+        # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
+        hosts = [host for host in self.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None]
+        scan = StaticScan()
+        for host in hosts:
+            try:
+                with Connection(
+                    host,
+                    self.config.ssh_port,
+                    self.config.ssh_timeout,
+                    self.config.accept_unknown_host_keys,
+                    None,  # nobody is asked during a scan
+                ) as connection:
+                    scan.collect(connection)
+            except ConnectFailed as error:  # only from __enter__: the block never ran
+                scan.errors[host.ip] = str(error)
+                self.log.write(LogEntry(str(error), LogCategory.SCAN, LogLevel.WARNING), self.enc_handler)
+            except CommandFailed as error:  # only from collect: already stored in outputs
+                self.log.write(
+                    LogEntry(f"Stopped collecting from {host.ip}: {error}", LogCategory.SCAN, LogLevel.WARNING),
+                    self.enc_handler,
+                )
+        self.add_scan(scan)
+        return scan
 
     def load_scans(self) -> None:
         """Load the scans (encrypted JSON files) from the scans directory in the project directory.
@@ -186,6 +278,15 @@ class Project:
             except (ValueError, KeyError, TypeError) as error:
                 raise ValueError(f"{scan_file} is damaged: {error}") from error
         self.scans = scans
+
+    def add_scan(self, scan: Scan) -> Path:
+        """Write the scan to scans/, keep it in self.scans, log a summary, and return the file's path.
+
+        If writing fails (OSError), the scan isn't kept and nothing is logged."""
+        path = scan.write(self.path / "scans", self.enc_handler)
+        self.scans.append(scan)
+        self.log.write(LogEntry(f"{scan.summary()}, saved as {path.name}", LogCategory.SCAN), self.enc_handler)
+        return path
 
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":

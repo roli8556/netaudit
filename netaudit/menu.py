@@ -6,15 +6,20 @@ from enum import Enum
 from getpass import getpass
 from pathlib import Path
 
+from netaudit.advisories import ADVISORIES_FOLDER, check_advisories, load_index, update_advisories
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
+from netaudit.scans.scans import StaticScan
 
 # A new project's password must be at least this long. There is no recovery, so it can't be changed later either.
 MIN_PASSWORD_LENGTH = 12
 
 # Rows per page in print_as_pages.
 PAGE_SIZE = 20
+
+# Print the advisory download progress every this many files (and at the last one).
+PROGRESS_EVERY = 100
 
 # Names Windows reserves for devices: a folder can't have them, whatever the case.
 WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"COM{n}" for n in range(1, 10)} | {
@@ -30,10 +35,15 @@ class Menu:
         self.project: Project | None = None  # the open project, None in the start menu
 
     def run(self) -> None:
-        """Show the start menu until the user exits.
+        """Check the advisory data once, then show the start menu until the user exits.
 
+        A failed advisory check is shown as an error and netaudit carries on without it.
         A ValueError or OSError from an action is shown as an error, and the menu is shown again."""
-        print("netaudit")
+        print()
+        try:
+            self.advisory_menu()
+        except (ValueError, OSError) as error:  # e.g. no internet: the rest of netaudit still works
+            print(f"Loading/Downloading advisory data failed: {error}", file=sys.stderr)
         while True:
             try:
                 keep_going = self.start_menu()
@@ -79,7 +89,10 @@ class Menu:
             raise ValueError(f"{location} is not an existing folder")
         port = self.ask_number("SSH port [22]: ", 22)
         timeout = self.ask_number("SSH timeout in seconds [10]: ", 10)
-        config = ProjectConfig(name, ssh_port=port, ssh_timeout=timeout)
+        answer = input("Trust devices seen for the first time without asking? [y/N]: ").strip().lower()
+        if answer not in ("", "y", "n"):
+            raise ValueError(f"{answer!r} is not y or n")
+        config = ProjectConfig(name, ssh_port=port, ssh_timeout=timeout, accept_unknown_host_keys=(answer == "y"))
         # getpass, not ask: the password isn't shown while typing, and spaces at the ends are kept
         password = getpass(f"Project password (at least {MIN_PASSWORD_LENGTH} characters): ")
         if len(password) < MIN_PASSWORD_LENGTH:
@@ -92,14 +105,21 @@ class Menu:
         self.project_menu()
 
     def project_menu(self) -> None:
-        """Show the menu of the open project until the user closes it."""
+        """Check connectivity, then show the menu of the open project until the user closes it."""
+        try:
+            self.project.check_connectivity(self.confirm_host_key)
+        except (ValueError, OSError) as error:  # e.g. hosts.enc locked while storing a key: the project stays open
+            print(f"Error: {error}", file=sys.stderr)
         while self.project is not None:
             print()
             print(f"Project: {self.project.config.name} ({len(self.project.hosts)} hosts)")
-            print("  1. Show hosts")
+            connectivity = self.project.connectivity
+            connected = sum(reason is None for reason in connectivity.values())  # True counts as 1
+            print(f"  1. Show hosts ({connected} connected, {len(connectivity) - connected} not)")
             print("  2. Add host")
             print("  3. Remove host")
             print("  4. Show log")
+            print("  5. Scan")
             print("  q. Close project")
             choice = self.ask("Choose: ")
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
@@ -112,10 +132,12 @@ class Menu:
                     self.remove_host_menu()
                 elif choice == "4":
                     self.show_log_menu()
+                elif choice == "5":
+                    self.scan_menu()
                 elif choice.lower() == "q":
                     self.project = None
                 else:
-                    print("Please type 1, 2, 3, 4 or q.", file=sys.stderr)
+                    print("Please type 1, 2, 3, 4, 5 or q.", file=sys.stderr)
             except (ValueError, OSError) as error:
                 print(f"Error: {error}", file=sys.stderr)
 
@@ -128,17 +150,72 @@ class Menu:
         if not self.project.hosts:
             print("No hosts yet.")
             return
-        print(
-            f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}"
-            "Accept unknown key"
-        )
+        print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}Connected")
         for number, host in enumerate(self.project.hosts, start=1):
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
             enable = "set" if host.enable_password is not None else "not set"
-            accept_key = "yes" if host.accept_unknown_host_key else "no"
-            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{accept_key}")
+            if host.ip not in self.project.connectivity:
+                connected = "not checked"
+            elif self.project.connectivity[host.ip] is None:
+                connected = "OK"
+            else:
+                connected = make_printable(self.project.connectivity[host.ip])  # the reason can hold device text
+            print(f"{number:<4}{host.ip:<17}{host.ssh_username:<17}{hostname:<17}{level:<11}{enable:<17}{connected}")
+
+    def scan_menu(self) -> None:
+        """Show the scan menu, where the user picks a type of scan, until the user goes back.
+
+        An error from a scan goes up to project_menu, which shows it (back in the project menu)."""
+        while True:
+            print()
+            print("Scan")
+            print("  1. Static scan")
+            print("  q. Back")
+            choice = self.ask("Choose: ")
+            if choice == "1":
+                self.static_scan_menu()
+            elif choice.lower() == "q":
+                return
+            else:
+                print("Please type 1 or q.", file=sys.stderr)
+
+    def static_scan_menu(self) -> None:
+        """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
+
+        Raises OSError if the scan can't be saved, and ValueError if index.json is damaged (project_menu
+        shows both)."""
+        if None not in self.project.connectivity.values():  # None = a host that logged in
+            print()
+            print("No connected hosts to scan.")
+            return
+        scan = self.project.run_static_scan()
+        print(scan.summary())
+        scan.check()  # TEMPORARY: until run_static_scan calls check() itself (F5b)
+        if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
+            print("No advisory data yet: known vulnerabilities were not checked.")
+        self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab
+
+    def print_findings(self, scan: StaticScan) -> None:
+        """TEMPORARY, for testing in the lab: print every field of every finding in the scan. Remove later.
+
+        Each line is made printable: a finding can hold device text (where, later)."""
+        if not scan.findings:
+            print("No findings.")
+            return
+        for finding in scan.findings:
+            print()
+            print(f"=== {finding.severity.value}: {finding.rule} on {finding.host_ip} ===")
+            print(f"rule:           {make_printable(finding.rule)}")
+            print(f"host_ip:        {finding.host_ip}")
+            print(f"severity:       {finding.severity.value}")
+            print(f"where:          {make_printable(finding.where) or '(the whole device)'}")
+            print(f"origin_command: {make_printable(finding.origin_command)}")
+            print(f"problem:        {make_printable(finding.problem)}")
+            print("fix:")
+            for line in finding.fix.splitlines():  # the fix is several lines of commands
+                print(f"    {make_printable(line)}")
 
     def show_log_menu(self) -> None:
         """Show the log menu of the open project until the user goes back. Only reads the log in memory.
@@ -206,6 +283,47 @@ class Menu:
             else:
                 print("Please type 1, 2, 3, 4, 5, 6 or q.", file=sys.stderr)
 
+    def advisory_menu(self) -> None:
+        """Check Cisco's advisory data and offer to update what is out of date. Runs once, at program start.
+
+        Nothing is downloaded unless the user answers y.
+        Raises OSError if the check or a download fails, and ValueError if Cisco's changes.csv or our
+        index.json is damaged (run shows both)."""
+        advisory_changes = check_advisories(ADVISORIES_FOLDER)
+        if len(advisory_changes.paths) > 0:
+            print(f"{len(advisory_changes.paths)} Cisco advisories out of date.")
+            choice = input("Update them now? [y/N]: ").strip().lower()
+            if choice == "y":
+                print("Downloading and updating the advisories... This may take a while.")
+                update_advisories(ADVISORIES_FOLDER, advisory_changes, progress=self.show_download_progress)
+                advisory_count = len(load_index(ADVISORIES_FOLDER))
+                print(f"{advisory_count} Cisco advisories up to date.")
+                return
+            if choice not in ("", "n"):
+                print(f"{choice!r} is not y or n. Advisory data not updated.", file=sys.stderr)
+            else:
+                print("Advisory data not updated.")
+                advisories = load_index(ADVISORIES_FOLDER)
+                if advisories is None:
+                    print("No advisory data yet: known vulnerabilities can't be checked.")
+                    return
+                else:
+                    print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
+                    return
+        advisories = load_index(ADVISORIES_FOLDER)
+        if advisories is None:
+            print("No advisory data yet: known vulnerabilities can't be checked.")
+            return
+        else:
+            print(f"{len(advisories)} Cisco advisories loaded. {len(advisory_changes.paths)} out of date.")
+
+    def show_download_progress(self, done: int, total: int) -> None:
+        """Print download progress every PROGRESS_EVERY files, and at the last one.
+
+        Passed to update_advisories as its progress function."""
+        if done % PROGRESS_EVERY == 0 or done == total:
+            print(f"Downloaded {done}/{total} advisory files.")
+
     def choose_from_enum(self, title: str, enum_class: type[Enum]) -> Enum | None:
         """Print the members of enum_class numbered from 1 and return the one chosen.
 
@@ -263,7 +381,7 @@ class Menu:
                 print("Please press Enter or type q.", file=sys.stderr)
 
     def add_host_menu(self) -> None:
-        """Ask for a new host's IP, SSH login, enable password and host key choice, and add it to the open project.
+        """Ask for a new host's IP, SSH login and enable password, and add it to the open project.
 
         Enter at the enable password means the host has none (None).
         Raises ValueError for a bad answer or an IP that is already in the project (Host and
@@ -275,14 +393,13 @@ class Menu:
         password = getpass("SSH password: ")  # not stripped: spaces can be part of a password
         # Host refuses "" on purpose, so Enter has to become None here. Not stripped either.
         enable_password = getpass("Enable password (Enter for none): ") or None
-        answer = input("Accept an unknown SSH host key without asking? [y/N]: ").strip().lower()
-        if answer not in ("", "y", "n"):
-            raise ValueError(f"{answer!r} is not y or n")
-        host = Host(
-            ip, username, password, enable_password=enable_password, accept_unknown_host_key=(answer == "y")
-        )
+        host = Host(ip, username, password, enable_password=enable_password)
         self.project.add_host(host)
         print(f"Added host {host.ip}")
+        self.project.check_connectivity(self.confirm_host_key)
+        reason = self.project.connectivity.get(host.ip)  # None: logging in worked
+        if reason is not None:
+            print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
@@ -327,6 +444,7 @@ class Menu:
         password = getpass("Project password: ")
         project = Project.load(path, password)
         print(f"Loaded project {project.config.name!r} ({len(project.hosts)} hosts)")
+        print(f" Testing connectivity to hosts, this may take a while...")
         if not self.missing_folders_menu(project):
             return  # the user chose to close the project
         self.project = project  # only now, so a failure above never leaves a half-opened project
@@ -353,6 +471,23 @@ class Menu:
             if choice.lower() == "q":
                 return False
             print("Please type 1, 2 or q.", file=sys.stderr)
+
+    def confirm_host_key(self, ip: str, fingerprint: str) -> bool:
+        """Ask whether to trust a device seen for the first time. Return True only for y.
+
+        Passed to Connection as its ConfirmHostKey. It runs inside the SSH connect, so a wrong answer asks
+        again instead of raising: an error there would only show up as a confusing connection failure."""
+        print()
+        print(f"New device {ip}. Its host key fingerprint is:")
+        print(f"  {fingerprint}")
+        print("Only trust it if you are sure this is your device.")
+        while True:
+            answer = input("Trust it and store the key? [y/N]: ").strip().lower()
+            if answer in ("", "n"):
+                return False
+            if answer == "y":
+                return True
+            print("Please type y or n.", file=sys.stderr)
 
     def ask(self, prompt: str) -> str:
         """Ask until the user types something, and return it without spaces at the ends."""

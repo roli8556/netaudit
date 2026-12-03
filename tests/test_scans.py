@@ -1,14 +1,28 @@
 """Tests for netaudit/scans/scans.py."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+import netaudit.scans.scans
+from netaudit.advisories import Advisory
+from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
-from netaudit.scans.scans import SCAN_TYPES, Scan
+from netaudit.host import Host
+from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
+
+
+@pytest.fixture(autouse=True)
+def advisory_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test here: check() loads the advisory index from an empty temporary folder, never the real
+    ~/.netaudit. A test that wants advisory data writes an index.json into the folder it gets."""
+    folder = tmp_path / "advisories"
+    folder.mkdir()
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)
+    return folder
 
 
 @dataclass
@@ -105,3 +119,238 @@ def test_scan_with_a_path_can_be_written(tmp_path: Path, enc_handler: EncHandler
     """A scan that knows its path can still be written."""
     scan = Scan(path=tmp_path / "earlier.scan.enc")
     assert scan.write(tmp_path, enc_handler).is_file()
+
+
+def test_static_scan_is_a_known_type() -> None:
+    """A StaticScan can be loaded."""
+    assert SCAN_TYPES["StaticScan"] is StaticScan
+
+
+def test_new_static_scan_has_no_outputs_or_errors() -> None:
+    """Nothing is collected yet, and each scan gets its own empty dicts (default_factory)."""
+    first, second = StaticScan(), StaticScan()
+    assert first.outputs == {} and first.errors == {}
+    assert first.outputs is not second.outputs
+
+
+def test_write_static_scan_saves_outputs_and_errors(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """The nested dicts are written as they are."""
+    scan = StaticScan(
+        performed_at=datetime(2026, 1, 2, 3, 4, 5),
+        outputs={"192.0.2.11": {"show version": "Cisco IOS Software"}},
+        errors={"192.0.2.12": "Timed out"},
+    )
+    path = scan.write(tmp_path, enc_handler)
+    assert json.loads(enc_handler.decrypt(path.read_bytes())) == {
+        "type": "StaticScan",
+        "performed_at": "2026-01-02T03:04:05",
+        "outputs": {"192.0.2.11": {"show version": "Cisco IOS Software"}},
+        "errors": {"192.0.2.12": "Timed out"},
+    }
+
+
+class FakeConnection:
+    """Stands in for an open Connection: has a host and returns made-up output."""
+
+    def __init__(self, ip: str) -> None:
+        """Make a host with that IP and remember nothing sent yet."""
+        self.host = Host(ip, "auditor", "fake-login")
+        self.sent: list[str] = []
+
+    def run(self, command: str) -> str:
+        """Remember the command and return made-up output."""
+        self.sent.append(command)
+        return f"output of {command} on {self.host.ip}"
+
+
+def test_collect_device_info_stores_each_output_under_the_hosts_ip() -> None:
+    """Every device info command is run once and its output stored under that host."""
+    scan = StaticScan()
+    connection = FakeConnection("192.0.2.11")
+    scan.collect_device_info(connection)
+    assert connection.sent == list(DEVICE_INFO_COMMANDS)
+    assert scan.outputs == {
+        "192.0.2.11": {command: f"output of {command} on 192.0.2.11" for command in DEVICE_INFO_COMMANDS}
+    }
+
+
+def test_collecting_again_adds_to_the_hosts_outputs() -> None:
+    """Output already stored for a host is kept when more is collected."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show earlier": "kept"}})
+    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    assert scan.outputs["192.0.2.11"]["show earlier"] == "kept"
+    assert "show version" in scan.outputs["192.0.2.11"]
+
+
+def test_each_host_gets_its_own_outputs() -> None:
+    """Two hosts in one scan don't share or overwrite each other's output."""
+    scan = StaticScan()
+    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    scan.collect_device_info(FakeConnection("192.0.2.12"))
+    assert set(scan.outputs) == {"192.0.2.11", "192.0.2.12"}
+    assert scan.outputs["192.0.2.12"]["show version"] == "output of show version on 192.0.2.12"
+
+
+def test_every_device_info_command_is_an_allowed_read_command() -> None:
+    """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
+    assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
+
+
+class FailingConnection(FakeConnection):
+    """A connection whose run raises the given error on one command, like a device that stops answering."""
+
+    def __init__(self, ip: str, failing_command: str, error: Exception) -> None:
+        """Remember which command fails and with what."""
+        super().__init__(ip)
+        self.failing_command = failing_command
+        self.error = error
+
+    def run(self, command: str) -> str:
+        """Fail on the failing command, else answer like FakeConnection."""
+        if command == self.failing_command:
+            self.sent.append(command)
+            raise self.error
+        return super().run(command)
+
+
+def test_a_failed_command_is_stored_with_the_prefix_and_raised_again() -> None:
+    """The failure is kept in outputs under that command, and the caller still gets CommandFailed."""
+    scan = StaticScan()
+    error = CommandFailed("'show version' on 192.0.2.11 failed: no prompt")
+    with pytest.raises(CommandFailed) as caught:
+        scan._collect(FailingConnection("192.0.2.11", "show version", error), ("show version",))
+    assert caught.value is error  # the same exception, not a new one
+    assert scan.outputs["192.0.2.11"]["show version"] == f"{COMMAND_FAILED}{error}"
+
+
+def test_commands_before_the_failure_keep_their_output_and_none_after_are_sent() -> None:
+    """Earlier output is kept, and the host stops at the failed command."""
+    scan = StaticScan()
+    connection = FailingConnection("192.0.2.11", "show second", CommandFailed("timed out"))
+    with pytest.raises(CommandFailed):
+        scan._collect(connection, ("show first", "show second", "show third"))
+    assert connection.sent == ["show first", "show second"]
+    assert scan.outputs["192.0.2.11"] == {
+        "show first": "output of show first on 192.0.2.11",
+        "show second": f"{COMMAND_FAILED}timed out",
+    }
+
+
+def test_an_error_that_isnt_command_failed_stores_nothing() -> None:
+    """A ValueError (command not allowed) is a bug, not a device failure: it isn't caught or stored."""
+    scan = StaticScan()
+    connection = FailingConnection("192.0.2.11", "show version", ValueError("not an allowed read command"))
+    with pytest.raises(ValueError):
+        scan._collect(connection, ("show version",))
+    assert scan.outputs == {"192.0.2.11": {}}
+
+
+def test_collect_runs_every_topic() -> None:
+    """collect gathers what each collect_* method would, in one call per host."""
+    scan = StaticScan()
+    connection = FakeConnection("192.0.2.11")
+    scan.collect(connection)
+    assert connection.sent == list(DEVICE_INFO_COMMANDS)
+
+
+def test_collect_stops_at_a_failed_command() -> None:
+    """A CommandFailed from any topic comes out of collect, so the host loop can move on."""
+    scan = StaticScan()
+    with pytest.raises(CommandFailed):
+        scan.collect(FailingConnection("192.0.2.11", "show version", CommandFailed("timed out")))
+    assert scan.outputs["192.0.2.11"]["show version"] == f"{COMMAND_FAILED}timed out"
+
+
+def test_base_summary_is_the_type_name() -> None:
+    """A scan with nothing more to tell names its type."""
+    assert Scan().summary() == "Scan"
+
+
+def test_static_scan_summary_counts_hosts_and_failures() -> None:
+    """Hosts in outputs or errors count once each, plus connections and commands that failed."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Cisco IOS Software"},
+            "192.0.2.13": {"show version": f"{COMMAND_FAILED}timed out"},
+        },
+        errors={"192.0.2.12": "Timed out"},
+    )
+    assert scan.summary() == "StaticScan: 3 hosts, 1 could not connect, 1 commands failed"
+
+
+def test_empty_static_scan_summary() -> None:
+    """A scan that collected nothing says so."""
+    assert StaticScan().summary() == "StaticScan: 0 hosts, 0 could not connect, 0 commands failed"
+
+
+def test_check_finds_the_problems_in_every_hosts_output() -> None:
+    """Each host's output is checked, and the findings name the host."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.12": {"show version": "Configuration register is 0x2102"},
+        }
+    )
+    scan.check()
+    assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [("192.0.2.11", "config-register")]
+
+
+def test_check_skips_a_failed_command() -> None:
+    """COMMAND_FAILED text is ours, not the device's: it is never parsed."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": f"{COMMAND_FAILED}Configuration register is 0x2142"}})
+    scan.check()
+    assert scan.findings == []
+
+
+def test_check_with_nothing_collected_finds_nothing() -> None:
+    """No outputs (nothing collected, or every host failed) means no findings, not an error."""
+    scan = StaticScan(errors={"192.0.2.11": "Timed out"})
+    scan.check()
+    assert scan.findings == []
+
+
+def test_check_twice_doesnt_double_the_findings() -> None:
+    """check replaces the findings, it doesn't add to them."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    scan.check()
+    scan.check()
+    assert len(scan.findings) == 1
+
+
+def test_write_leaves_the_findings_out(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """Findings are worked out again from the outputs, so the file only holds the raw output."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    scan.check()
+    path = scan.write(tmp_path, enc_handler)
+    assert "findings" not in json.loads(enc_handler.decrypt(path.read_bytes()))
+
+
+def test_check_loads_the_advisory_index_and_checks_every_host(advisory_folder: Path) -> None:
+    """With an index.json in the advisories folder, check finds the known vulnerability on every host."""
+    advisory = Advisory(
+        id="cisco-sa-test-ABCD1234",
+        title="Test Vulnerability",
+        url="https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-test-ABCD1234",
+        cves=["CVE-2026-20004"],
+        cvss=7.4,
+        severity="HIGH",
+        affected={"IOS": ["15.2(7)E3"]},
+        conditions=None,
+    )
+    index = {"built": "2026-12-02T15:30:00", "advisories": [asdict(advisory)]}  # as build_index writes it
+    (advisory_folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}, "192.0.2.12": {"show version": output}})
+    scan.check()
+    assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [
+        ("192.0.2.11", "known-vulnerability"),
+        ("192.0.2.12", "known-vulnerability"),
+    ]
+
+
+def test_check_without_advisory_data_skips_only_the_vulnerability_rule() -> None:
+    """No index.json (the empty folder from the advisory_folder fixture): the other rules still run."""
+    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE\nConfiguration register is 0x2142"
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
+    scan.check()
+    assert [finding.rule for finding in scan.findings] == ["config-register"]
