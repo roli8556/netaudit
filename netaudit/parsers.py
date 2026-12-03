@@ -73,3 +73,10 @@ class ParseShowVersion:
                 self.compiled = datetime.strptime(compiled_line.group(1), "%d-%b-%y %H:%M")
             except ValueError:  # strptime raises ValueError for text that doesn't fit the format
                 pass  # stays None: unknown
+
+        # "The password-recovery mechanism is enabled." on Catalyst switches, "disabled" after
+        # no service password-recovery. IOL, routers and older images don't print it: then None (unknown).
+        recovery_line = re.search(r"password-recovery mechanism is (enabled|disabled)", output, re.IGNORECASE)
+        self.password_recovery: bool | None = None
+        if recovery_line:
+            self.password_recovery = recovery_line.group(1).lower() == "enabled"  # True or False

@@ -19,6 +19,7 @@ def test_show_version_from_an_iol_switch() -> None:
     assert facts.next_config_register is None  # no change pending
     assert facts.last_reload_reason == "Unknown reason"
     assert facts.compiled == datetime(2025, 12, 19, 3, 28)
+    assert facts.password_recovery is None  # IOL doesn't print the password-recovery line
 
 
 def test_show_version_from_classic_ios() -> None:
@@ -52,6 +53,31 @@ def test_show_version_with_nothing_found_is_all_none() -> None:
         assert facts.next_config_register is None
         assert facts.last_reload_reason is None
         assert facts.compiled is None
+        assert facts.password_recovery is None
+
+
+def test_show_version_reads_password_recovery_enabled() -> None:
+    """A Catalyst switch prints whether password recovery is on (format from a 2960 in Packet Tracer)."""
+    facts = ParseShowVersion(
+        "24 FastEthernet interfaces\n"
+        "2 Gigabit Ethernet interfaces\n"
+        "The password-recovery mechanism is enabled.\n"
+        "\n"
+        "64K bytes of flash-simulated non-volatile configuration memory.\n"
+    )
+    assert facts.password_recovery is True
+
+
+def test_show_version_reads_password_recovery_disabled() -> None:
+    """After no service password-recovery the switch prints "disabled"."""
+    facts = ParseShowVersion("The password-recovery mechanism is disabled.\n")
+    assert facts.password_recovery is False
+
+
+def test_show_version_reads_password_recovery_in_any_case() -> None:
+    """Upper or lower case doesn't matter, as Cisco's wording can differ between releases."""
+    facts = ParseShowVersion("The Password-Recovery Mechanism is ENABLED.\n")
+    assert facts.password_recovery is True
 
 
 def test_show_version_refuses_an_invalid_hostname() -> None:
