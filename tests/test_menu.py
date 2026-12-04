@@ -399,7 +399,7 @@ def test_show_hosts_without_hosts(
     """An empty project says so instead of printing an empty table."""
     menu = Menu()
     menu.project = Project.create(tmp_path / "office", ProjectConfig("office"), PROJECT_PASSWORD)
-    menu.show_hosts(menu.project.hosts)
+    menu.show_hosts([])
     out = capsys.readouterr().out
     assert "No hosts yet." in out
     assert "IP" not in out
@@ -411,7 +411,7 @@ def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], sa
                         privilege_level=15))
     menu = Menu()
     menu.project = saved
-    menu.show_hosts(menu.project.hosts)
+    menu.show_hosts(["192.0.2.11", "192.0.2.12"])
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
     assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Connected"]
@@ -538,27 +538,31 @@ def two_hosts(saved: Project) -> Menu:
 def test_choose_host_returns_the_host_with_that_number(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """The hosts are shown, and the number picks from the list it was given."""
-    hosts = two_hosts.project.hosts
+    """The hosts are shown, and the number picks that IP from the list it was given."""
     fake_input(monkeypatch, ["2"])
-    assert two_hosts.choose_host(hosts) is hosts[1]
+    assert two_hosts.choose_host(["192.0.2.11", "192.0.2.12"]) == "192.0.2.12"
     assert "192.0.2.11" in capsys.readouterr().out
 
 
 def test_choose_host_numbers_follow_the_list_it_gets(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
-    """Given only the second host, 1 picks it, and 2 is out of range."""
-    second = two_hosts.project.hosts[1]
+    """Given only the second IP, 1 picks it, and 2 is out of range."""
     fake_input(monkeypatch, ["1"])
-    assert two_hosts.choose_host([second]) is second
+    assert two_hosts.choose_host(["192.0.2.12"]) == "192.0.2.12"
     fake_input(monkeypatch, ["2"])
     with pytest.raises(ValueError, match="is not a host number from 1 to 1"):
-        two_hosts.choose_host([second])
+        two_hosts.choose_host(["192.0.2.12"])
+
+
+def test_choose_host_can_pick_an_ip_not_in_the_project(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """An IP with no host in the project (from an old scan) can still be picked."""
+    fake_input(monkeypatch, ["1"])
+    assert two_hosts.choose_host(["192.0.2.99"]) == "192.0.2.99"
 
 
 def test_choose_host_q_returns_none(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
     """q (any case) means no host."""
     fake_input(monkeypatch, ["Q"])
-    assert two_hosts.choose_host(two_hosts.project.hosts) is None
+    assert two_hosts.choose_host(["192.0.2.11", "192.0.2.12"]) is None
 
 
 @pytest.mark.parametrize("number", ["0", "3", "-1", "abc", "²", "1.0"])
@@ -568,7 +572,7 @@ def test_choose_host_refuses_a_number_not_in_the_list(
     """0 would be index -1 (the last host): only numbers shown in the list are accepted."""
     fake_input(monkeypatch, [number])
     with pytest.raises(ValueError, match="is not a host number from 1 to 2"):
-        two_hosts.choose_host(two_hosts.project.hosts)
+        two_hosts.choose_host(["192.0.2.11", "192.0.2.12"])
 
 
 def test_remove_host_by_number(
@@ -1177,25 +1181,33 @@ def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixt
     """OK for a host that logged in, the reason for one that didn't, in the last column."""
     reason = "Could not connect to 192.0.2.12: Authentication to device failed."
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
-    two_hosts.show_hosts(two_hosts.project.hosts)
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.12"])
     lines = capsys.readouterr().out.splitlines()
     assert lines[2].endswith("OK")
     assert lines[3].endswith(reason)
 
 
-def test_show_hosts_shows_only_the_hosts_it_gets(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
-    """Given one of the project's two hosts, only that one is listed, numbered 1."""
-    two_hosts.show_hosts([two_hosts.project.hosts[1]])
+def test_show_hosts_shows_only_the_ips_it_gets(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """Given one of the project's two IPs, only that host is listed, numbered 1, with its details."""
+    two_hosts.show_hosts(["192.0.2.12"])
     out = capsys.readouterr().out
-    assert "192.0.2.12" in out
     assert "192.0.2.11" not in out
-    assert out.splitlines()[2].startswith("1   192.0.2.12")
+    assert out.splitlines()[2].split()[:3] == ["1", "192.0.2.12", "admin"]
+
+
+def test_show_hosts_marks_an_ip_not_in_the_project(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """An IP with no host in the project (e.g. removed since a scan) gets dashes, and project hosts keep their row."""
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.99"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].endswith("OK")
+    assert lines[3].split() == ["2", "192.0.2.99", "-", "-", "-", "-", "not", "in", "the", "project"]
 
 
 def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
     """A reason can hold device text: a line break in it can't start a fake row."""
     two_hosts.project.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
-    two_hosts.show_hosts(two_hosts.project.hosts)
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.12"])
     out = capsys.readouterr().out
     assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
     assert "\nfake row" not in out  # no real line break before it

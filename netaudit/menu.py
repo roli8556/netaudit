@@ -125,7 +125,10 @@ class Menu:
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
             try:
                 if choice == "1":
-                    self.show_hosts(self.project.hosts)
+                    ips = []
+                    for host in self.project.hosts:
+                        ips.append(host.ip)
+                    self.show_hosts(ips)
                 elif choice == "2":
                     self.add_host_menu()
                 elif choice == "3":
@@ -141,17 +144,26 @@ class Menu:
             except (ValueError, OSError) as error:
                 print(f"Error: {error}", file=sys.stderr)
 
-    def show_hosts(self, hosts: list[Host]) -> None:
-        """Print hosts as a table, numbered from 1 in list order.
+    def show_hosts(self, ips: list[str]) -> None:
+        """Print a table row per IP, numbered from 1 in list order.
 
-        The numbers are only for this list (choose_host asks for one), they aren't stored.
-        Passwords are never shown, only whether there is an enable password."""
+        An IP of a host in the project shows that host's details and connectivity. An IP that isn't (e.g. a host
+        removed since a scan) shows "-" and "not in the project". The numbers are only for this list (choose_host
+        asks for one), they aren't stored. Passwords are never shown, only whether there is an enable password."""
         print()
-        if not hosts:
+        if not ips:
             print("No hosts yet.")
             return
         print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}Connected")
-        for number, host in enumerate(hosts, start=1):
+        for number, ip in enumerate(ips, start=1):
+            host = None
+            for project_host in self.project.hosts:
+                if project_host.ip == ip:
+                    host = project_host
+                    break  # no two hosts share an IP
+            if host is None:
+                print(f"{number:<4}{ip:<17}{'-':<17}{'-':<17}{'-':<11}{'-':<17}not in the project")
+                continue
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
@@ -432,18 +444,18 @@ class Menu:
         if reason is not None:
             print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
-    def choose_host(self, hosts: list[Host]) -> Host | None:
-        """Show hosts with show_hosts and ask for the number of one. Return it, or None for q.
+    def choose_host(self, ips: list[str]) -> str | None:
+        """Show the IPs with show_hosts and ask for the number of one. Return that IP, or None for q.
 
-        The caller checks first that hosts isn't empty. Raises ValueError for a number that isn't in the list."""
-        self.show_hosts(hosts)
+        The caller checks first that ips isn't empty. Raises ValueError for a number that isn't in the list."""
+        self.show_hosts(ips)
         answer = self.ask("Number of the host (q to go back): ")
         if answer.lower() == "q":
             return None
         # isascii first: isdigit alone would accept ², which int() refuses
-        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(hosts):
-            raise ValueError(f"{answer!r} is not a host number from 1 to {len(hosts)}")
-        return hosts[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(ips):
+            raise ValueError(f"{answer!r} is not a host number from 1 to {len(ips)}")
+        return ips[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
 
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
@@ -451,22 +463,24 @@ class Menu:
         q goes back and Enter or n at the confirmation keeps the host. Raises ValueError for a
         number that isn't in the list or an answer that isn't y or n, and OSError if hosts.enc
         can't be saved. Nothing is removed then."""
-        hosts = self.project.hosts
-        if not hosts:
+        if not self.project.hosts:
             print()
             print("No hosts to remove.")
             return
-        host = self.choose_host(hosts)
-        if host is None:  # q
+        ips = []
+        for host in self.project.hosts:
+            ips.append(host.ip)
+        ip = self.choose_host(ips)
+        if ip is None:  # q
             return
-        confirm = input(f"Remove {host.ip}? Its login is deleted too. [y/N]: ").strip().lower()
+        confirm = input(f"Remove {ip}? Its login is deleted too. [y/N]: ").strip().lower()
         if confirm not in ("", "y", "n"):
             raise ValueError(f"{confirm!r} is not y or n")
         if confirm != "y":
             print("Nothing removed.")
             return
-        self.project.remove_host(host.ip)
-        print(f"Removed host {host.ip}")
+        self.project.remove_host(ip)
+        print(f"Removed host {ip}")
 
     def load_project_menu(self) -> None:
         """Ask for a project's folder, load it, deal with its issues, and open its project menu.
