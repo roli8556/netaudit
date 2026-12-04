@@ -1165,7 +1165,7 @@ def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: StaticScan(outputs={"192.0.2.11": {}}))
     use_advisory_folder(monkeypatch, tmp_path)
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
     two_hosts.static_scan_menu()
@@ -1176,7 +1176,7 @@ def test_static_scan_menu_without_advisory_data_says_so(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """No index.json: the scan still runs, and the menu says known vulnerabilities weren't checked."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: StaticScan(outputs={"192.0.2.11": {}}))
     use_advisory_folder(monkeypatch, tmp_path)
     two_hosts.project.connectivity = {"192.0.2.11": None}
     two_hosts.static_scan_menu()
@@ -1194,7 +1194,7 @@ def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
     build_index(advisory_folder)
     output = "Cisco IOS Software [IOSXE], Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 16.9.1, RELEASE"
     scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: scan)
+    monkeypatch.setattr(Project, "run_scan", lambda project, empty_scan: scan)  # returns the test's scan
     use_advisory_folder(monkeypatch, advisory_folder)
     two_hosts.project.connectivity = {"192.0.2.11": None}
     two_hosts.static_scan_menu()
@@ -1207,7 +1207,7 @@ def test_static_scan_menu_without_connected_hosts_scans_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
     """With nothing OK (or nothing checked), there is no scan."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: pytest.fail("must not scan"))
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: pytest.fail("must not scan"))
     two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
     two_hosts.static_scan_menu()
     assert "No connected hosts to scan." in capsys.readouterr().out

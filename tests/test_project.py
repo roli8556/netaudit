@@ -975,7 +975,7 @@ def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) 
     assert created.connectivity == {"192.0.2.11": None}
 
 
-def test_run_static_scan_collects_from_every_host_and_saves_it(
+def test_run_scan_collects_from_every_host_and_saves_it(
     created: Project, host: Host, fake_devices: Any
 ) -> None:
     """Each host's output is in the scan, the scan is saved and kept, and its summary is logged."""
@@ -983,7 +983,8 @@ def test_run_static_scan_collects_from_every_host_and_saves_it(
     created.add_host(host)
     created.add_host(second)
     created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}
-    scan = created.run_static_scan()
+    scan = StaticScan()
+    created.run_scan(scan)
     assert scan.outputs == {
         "192.0.2.11": {"show version": "output of show version on 192.0.2.11"},
         "192.0.2.12": {"show version": "output of show version on 192.0.2.12"},
@@ -994,7 +995,27 @@ def test_run_static_scan_collects_from_every_host_and_saves_it(
     assert created.log.entries[-1].message.startswith("StaticScan: 2 hosts, 0 could not connect, 0 commands failed")
 
 
-def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
+def test_run_scan_returns_the_scan_it_was_given(created: Project, host: Host, fake_devices: Any) -> None:
+    """The caller's scan is filled in place: the same object comes back, not a copy."""
+    created.add_host(host)
+    created.connectivity = {"192.0.2.11": None}
+    scan = StaticScan()
+    assert created.run_scan(scan) is scan
+
+
+def test_run_scan_works_for_any_kind_of_scan(created: Project, host: Host, fake_devices: Any) -> None:
+    """A base Scan collects nothing, but it is still run, saved and logged like any other scan."""
+    created.add_host(host)
+    created.connectivity = {"192.0.2.11": None}
+    scan = Scan()
+    created.run_scan(scan)
+    assert scan.errors == {}
+    assert created.scans == [scan]
+    assert scan.path is not None and scan.path.is_file()
+    assert created.log.entries[-1].message == f"Scan, saved as {scan.path.name}"
+
+
+def test_run_scan_records_a_host_it_cant_connect_to_and_goes_on(
     created: Project, host: Host, fake_devices: Any
 ) -> None:
     """The failed host goes in errors with a WARNING, and the next host is still scanned."""
@@ -1003,7 +1024,8 @@ def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
     created.add_host(second)
     created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}  # it was up at the check, down at the scan
     fake_devices.failing = {"192.0.2.11"}
-    scan = created.run_static_scan()
+    scan = StaticScan()
+    created.run_scan(scan)
     assert scan.errors == {"192.0.2.11": "Could not connect to 192.0.2.11: Socket is closed"}
     assert list(scan.outputs) == ["192.0.2.12"]
     warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
@@ -1011,12 +1033,13 @@ def test_run_static_scan_records_a_host_it_cant_connect_to_and_goes_on(
     assert warnings[0].category == LogCategory.SCAN
 
 
-def test_run_static_scan_keeps_a_failed_command_in_outputs(created: Project, host: Host, fake_devices: Any) -> None:
+def test_run_scan_keeps_a_failed_command_in_outputs(created: Project, host: Host, fake_devices: Any) -> None:
     """A command that times out is stored with COMMAND_FAILED, gets a WARNING, and isn't a connection error."""
     created.add_host(host)
     created.connectivity = {"192.0.2.11": None}
     fake_devices.failing_commands = {"192.0.2.11"}
-    scan = created.run_static_scan()
+    scan = StaticScan()
+    created.run_scan(scan)
     assert scan.outputs["192.0.2.11"]["show version"].startswith(COMMAND_FAILED)
     assert scan.errors == {}
     warnings = [entry for entry in created.log.entries if entry.level == LogLevel.WARNING]
@@ -1024,22 +1047,24 @@ def test_run_static_scan_keeps_a_failed_command_in_outputs(created: Project, hos
     assert warnings[0].message.startswith("Stopped collecting from 192.0.2.11:")
 
 
-def test_run_static_scan_never_asks_about_host_keys(created: Project, host: Host, fake_devices: Any) -> None:
+def test_run_scan_never_asks_about_host_keys(created: Project, host: Host, fake_devices: Any) -> None:
     """A device whose key isn't stored is refused, not asked about: that is check_connectivity's job."""
     created.add_host(host)
     fake_devices.keys = {"192.0.2.11": new_key_text()}
     created.connectivity = {"192.0.2.11": None}
-    scan = created.run_static_scan()
+    scan = StaticScan()
+    created.run_scan(scan)
     assert "192.0.2.11" in scan.errors
     assert host.ssh_host_public_key is None
 
 
-def test_run_static_scan_scans_only_the_hosts_that_connected(created: Project, host: Host, fake_devices: Any) -> None:
+def test_run_scan_scans_only_the_hosts_that_connected(created: Project, host: Host, fake_devices: Any) -> None:
     """A host that failed the check, or was never checked, isn't scanned."""
     created.add_host(host)
     created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
     created.add_host(Host("192.0.2.13", "auditor", "fake-login"))
     created.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}  # .13 was never checked
-    scan = created.run_static_scan()
+    scan = StaticScan()
+    created.run_scan(scan)
     assert list(scan.outputs) == ["192.0.2.11"]
     assert scan.errors == {}

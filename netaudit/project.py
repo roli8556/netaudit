@@ -10,7 +10,7 @@ from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Co
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
-from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import SCAN_TYPES, Scan
 
 
 # The folders every project has. Create makes them, load warns about missing ones.
@@ -225,15 +225,15 @@ class Project:
                 self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
 
-    def run_static_scan(self) -> StaticScan:
-        """Collect from each host that logged in at the last check_connectivity, save the scan, and return it.
+    def run_scan(self, scan: Scan) -> Scan:
+        """Run scan.collect on each host that logged in at the last check_connectivity, save the scan, and return it.
 
+        Any kind of scan: the caller makes it, e.g. run_scan(StaticScan()), and gets the same object back.
         Never asks about host keys (no confirm function): run check_connectivity first, which stores them.
-        A host that can't be connected to goes in scan.errors. A failed command is stored in outputs by
-        collect and stops that host. Both get a WARNING in the log, and the scan goes on to the next host."""
+        A host that can't be connected to goes in scan.errors. A failed command stops that host (what is kept
+        of it is up to the scan's collect). Both get a WARNING in the log, and the scan goes on to the next host."""
         # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
         hosts = [host for host in self.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None]
-        scan = StaticScan()
         for host in hosts:
             try:
                 with Connection(

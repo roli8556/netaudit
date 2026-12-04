@@ -190,7 +190,7 @@ class Menu:
             print()
             print("No connected hosts to scan.")
             return
-        scan = self.project.run_static_scan()
+        scan = self.project.run_scan(StaticScan())
         print(scan.summary())
         self.project.check_scan(scan)
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
