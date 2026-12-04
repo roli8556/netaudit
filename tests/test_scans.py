@@ -319,6 +319,25 @@ def test_findings_summary_counts_per_severity_worst_first() -> None:
     assert scan.findings_summary() == "4 findings: 1 HIGH, 2 MEDIUM, 1 INFO"
 
 
+def test_base_scan_host_ips_are_its_errors() -> None:
+    """A base Scan holds no data, so its hosts are the ones it couldn't connect to."""
+    assert Scan(errors={"192.0.2.12": "Timed out"}).host_ips() == {"192.0.2.12"}
+
+
+def test_static_scan_host_ips_include_outputs_and_errors_once() -> None:
+    """A host with outputs, one with an error, and one in both: each IP once."""
+    scan = StaticScan(
+        outputs={"192.0.2.11": {}, "192.0.2.13": {}},
+        errors={"192.0.2.12": "Timed out", "192.0.2.13": "Timed out"},
+    )
+    assert scan.host_ips() == {"192.0.2.11", "192.0.2.12", "192.0.2.13"}
+
+
+def test_new_scan_has_no_host_ips() -> None:
+    """Nothing collected or tried: an empty set (set(), as {} would be an empty dict)."""
+    assert StaticScan().host_ips() == set()
+
+
 def test_static_scan_summary_counts_hosts_and_failures() -> None:
     """Hosts in outputs or errors count once each, plus connections and commands that failed."""
     scan = StaticScan(

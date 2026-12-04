@@ -49,6 +49,12 @@ class Scan:
         """One line about this scan, for the log. Subclasses tell more."""
         return type(self).__name__
 
+    def host_ips(self) -> set[str]:
+        """The IPs of every host this scan tried, whether it got data from them or not.
+
+        A base Scan only knows the hosts it couldn't connect to. Subclasses add the hosts they hold data for."""
+        return set(self.errors)  # set() of a dict gives its keys
+
     def collect(self, connection: Connection) -> None:
         """Collect this scan's data from the open connection's host. A base Scan collects nothing.
 
@@ -90,9 +96,13 @@ class StaticScan(Scan):
     # errors comes from Scan. A command that fails after connecting is stored in outputs instead, starting with
     # COMMAND_FAILED.
 
+    def host_ips(self) -> set[str]:
+        """Every host with outputs or an error, once each."""
+        return set(self.outputs) | set(self.errors)  # | is union: every IP in either set, once
+
     def summary(self) -> str:
         """The scan type, how many hosts it covered, and how many connections and commands failed."""
-        hosts = len(set(self.outputs) | set(self.errors))  # | is union: every IP in either dict, once
+        hosts = len(self.host_ips())
         failed_commands = sum(
             output.startswith(COMMAND_FAILED)  # True counts as 1, False as 0
             for host_outputs in self.outputs.values()
