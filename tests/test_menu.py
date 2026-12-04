@@ -1161,29 +1161,65 @@ def use_advisory_folder(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)  # where check() loads the index
 
 
-def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
+def test_run_scan_menu_runs_the_scan_and_prints_its_summary(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
-    monkeypatch.setattr(Project, "run_scan", lambda project, scan: StaticScan(outputs={"192.0.2.11": {}}))
+    scan = StaticScan(outputs={"192.0.2.11": {}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)  # the scan it gets, unchanged
     use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
 
 
-def test_static_scan_menu_without_advisory_data_says_so(
+@pytest.mark.parametrize("answer", ["n", ""])
+def test_run_scan_menu_without_yes_doesnt_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, answer: str
+) -> None:
+    """No, or just Enter: the summary is printed, but the scan isn't checked or logged as checked."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    fake_input(monkeypatch, [answer])
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.run_scan_menu(scan)
+    out = capsys.readouterr().out
+    assert "StaticScan: 1 hosts" in out
+    assert "No findings." not in out
+    assert scan.findings == []
+
+
+def test_run_scan_menu_without_advisory_data_says_so(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
-    """No index.json: the scan still runs, and the menu says known vulnerabilities weren't checked."""
-    monkeypatch.setattr(Project, "run_scan", lambda project, scan: StaticScan(outputs={"192.0.2.11": {}}))
+    """No index.json: the scan is still checked, and the menu says known vulnerabilities weren't."""
+    scan = StaticScan(outputs={"192.0.2.11": {}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
     use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     assert "No advisory data yet: known vulnerabilities were not checked." in capsys.readouterr().out
 
 
-def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
+def test_run_scan_menu_with_yes_checks_logs_and_prints_the_findings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """Yes: the scan gets its findings, a CHECK line is logged, and the findings are printed."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["Y"])  # any case
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.run_scan_menu(scan)
+    assert [finding.rule for finding in scan.findings] == ["config-register"]
+    assert two_hosts.project.log.entries[-1].category == LogCategory.CHECK
+    assert "HIGH: config-register on 192.0.2.11" in capsys.readouterr().out
+
+
+def test_run_scan_menu_with_advisory_data_checks_known_vulnerabilities(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With an index.json, the advisories reach the rule: a device on an affected version gets a finding."""
@@ -1194,34 +1230,36 @@ def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
     build_index(advisory_folder)
     output = "Cisco IOS Software [IOSXE], Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 16.9.1, RELEASE"
     scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
-    monkeypatch.setattr(Project, "run_scan", lambda project, empty_scan: scan)  # returns the test's scan
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
     use_advisory_folder(monkeypatch, advisory_folder)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     out = capsys.readouterr().out
     assert "No advisory data" not in out
     assert "known-vulnerability" in out
 
 
-def test_static_scan_menu_without_connected_hosts_scans_nothing(
+def test_run_scan_menu_without_connected_hosts_scans_and_asks_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """With nothing OK (or nothing checked), there is no scan."""
+    """With nothing OK (or nothing checked), there is no scan and no check question."""
     monkeypatch.setattr(Project, "run_scan", lambda project, scan: pytest.fail("must not scan"))
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
     two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(StaticScan())
     assert "No connected hosts to scan." in capsys.readouterr().out
 
 
 def test_scan_menu_runs_a_static_scan_then_goes_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """Choice 1 runs the static scan, the scan menu comes back, and q returns."""
+    """Choice 1 runs a new StaticScan, the scan menu comes back, and q returns."""
     calls: list[str] = []
-    monkeypatch.setattr(Menu, "static_scan_menu", lambda menu: calls.append("static"))
+    monkeypatch.setattr(Menu, "run_scan_menu", lambda menu, scan: calls.append(type(scan).__name__))
     fake_input(monkeypatch, ["1", "q"])
     two_hosts.scan_menu()
-    assert calls == ["static"]
+    assert calls == ["StaticScan"]
     assert capsys.readouterr().out.count("Static scan") == 2
 
 

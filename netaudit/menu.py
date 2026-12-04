@@ -10,7 +10,7 @@ from netaudit.advisories import ADVISORIES_FOLDER, check_advisories, load_index,
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import StaticScan
+from netaudit.scans.scans import Scan, StaticScan
 
 # A new project's password must be at least this long. There is no recovery, so it can't be changed later either.
 MIN_PASSWORD_LENGTH = 12
@@ -175,29 +175,33 @@ class Menu:
             print("  q. Back")
             choice = self.ask("Choose: ")
             if choice == "1":
-                self.static_scan_menu()
+                self.run_scan_menu(StaticScan())
             elif choice.lower() == "q":
                 return
             else:
                 print("Please type 1 or q.", file=sys.stderr)
 
-    def static_scan_menu(self) -> None:
-        """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
+    def run_scan_menu(self, scan: Scan) -> None:
+        """Run scan on the hosts that logged in at the last connectivity check and print its summary.
 
-        Raises OSError if the scan can't be saved, and ValueError if index.json is damaged (project_menu
-        shows both)."""
+        Then ask whether to check it now: yes checks it (logged) and prints the findings, anything else
+        leaves it unchecked (it can be checked later). Raises OSError if the scan can't be saved, and
+        ValueError if index.json is damaged (project_menu shows both)."""
         if None not in self.project.connectivity.values():  # None = a host that logged in
             print()
             print("No connected hosts to scan.")
             return
-        scan = self.project.run_scan(StaticScan())
+        self.project.run_scan(scan)  # fills scan in place, so the returned object isn't needed here
         print(scan.summary())
+        answer = input("Check it for problems now? [y/N]: ").strip().lower()
+        if answer != "y":
+            return
         self.project.check_scan(scan)
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab
 
-    def print_findings(self, scan: StaticScan) -> None:
+    def print_findings(self, scan: Scan) -> None:
         """TEMPORARY, for testing in the lab: print every field of every finding in the scan. Remove later.
 
         Each line is made printable: a finding can hold device text (where, later)."""

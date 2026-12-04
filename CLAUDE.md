@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 763 passed.
+  Expected: 766 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -103,7 +103,9 @@ Update this section in the commit of every step.
      reload reasons (show version), or move on to the next command (Milestone 4/7).
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
-     (check + CHECK log line), the menu calls it. [ ] F5c: "Check scan" in the scan menu: pick a saved scan, check it.
+     (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
+     Scan. [x] F5b5: Menu.run_scan_menu(scan) runs it and asks whether to check now.
+     Next: [ ] F5c: "Check scan" in the scan menu: pick a saved scan (project.scans), check_scan, print findings.
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -250,8 +252,9 @@ Update this section in the commit of every step.
       base collect does nothing), so Project can run any kind of scan.
       [x] F5b4: Project.run_static_scan() -> run_scan(scan: Scan) -> Scan, the caller makes the scan and gets
       the same object back. The menu calls run_scan(StaticScan()) for now.
-      [ ] F5b5 (next prompt, decided by me): static_scan_menu -> run_scan_menu(scan), then asks
-      "Check it for problems now? [y/N]"; yes = check_scan + print_findings (scan: Scan).
+      [x] F5b5: static_scan_menu -> run_scan_menu(scan) (scan menu: run_scan_menu(StaticScan())), then asks
+      "Check it for problems now? [y/N]"; yes = check_scan + print_findings (scan: Scan), else unchecked.
+      Menu tests pass their own scan in, and fake run_scan returns the scan it gets.
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't
