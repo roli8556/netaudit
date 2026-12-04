@@ -11,6 +11,7 @@ import netaudit.scans.scans
 from netaudit.advisories import Advisory
 from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
+from netaudit.findings import Finding, Severity
 from netaudit.host import Host
 from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
 
@@ -264,6 +265,41 @@ def test_collect_stops_at_a_failed_command() -> None:
 def test_base_summary_is_the_type_name() -> None:
     """A scan with nothing more to tell names its type."""
     assert Scan().summary() == "Scan"
+
+
+def finding_with(severity: Severity) -> Finding:
+    """A finding with the given severity; the other fields don't matter for counting."""
+    return Finding(rule="test-rule", host_ip="192.0.2.11", severity=severity, problem="problem", fix="fix")
+
+
+def test_base_scan_check_finds_nothing() -> None:
+    """A base Scan holds no data, so check leaves it without findings (and clears old ones)."""
+    scan = Scan(findings=[finding_with(Severity.HIGH)])
+    scan.check()
+    assert scan.findings == []
+
+
+def test_findings_summary_without_findings() -> None:
+    """No findings says so."""
+    assert Scan().findings_summary() == "no findings"
+
+
+def test_findings_summary_one_finding_is_singular() -> None:
+    """One finding is "1 finding", not "1 findings"."""
+    assert Scan(findings=[finding_with(Severity.LOW)]).findings_summary() == "1 finding: 1 LOW"
+
+
+def test_findings_summary_counts_per_severity_worst_first() -> None:
+    """Each severity that occurs is counted, HIGH first, and severities with no findings are left out."""
+    scan = Scan(
+        findings=[
+            finding_with(Severity.MEDIUM),
+            finding_with(Severity.HIGH),
+            finding_with(Severity.MEDIUM),
+            finding_with(Severity.INFO),
+        ]
+    )
+    assert scan.findings_summary() == "4 findings: 1 HIGH, 2 MEDIUM, 1 INFO"
 
 
 def test_static_scan_summary_counts_hosts_and_failures() -> None:

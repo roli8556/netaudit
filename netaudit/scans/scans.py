@@ -9,7 +9,7 @@ from pathlib import Path
 from netaudit.advisories import ADVISORIES_FOLDER, load_index
 from netaudit.connection import CommandFailed, Connection
 from netaudit.enc_handler import EncHandler
-from netaudit.findings import Finding
+from netaudit.findings import Finding, Severity
 from netaudit.rules import run_rules
 
 COMMAND_FAILED = "Netaudit Command failed: "  # prefix for a command's output when it failed
@@ -21,6 +21,8 @@ class Scan:
     # Subclasses must store host IPs, never Host objects: asdict would write out their passwords
     performed_at: datetime = field(default_factory=datetime.now)
     path: Path | None = None  # where the scan was written, if it was written to disk
+    # The problems the rules found, filled by check(). Not saved: check() works them out again from the data.
+    findings: list[Finding] = field(default_factory=list)
 
     def write(self, folder: Path, enc_handler: EncHandler) -> Path:
         """Write the scan, encrypted with enc_handler, to a new file in folder and return the file's path."""
@@ -44,6 +46,27 @@ class Scan:
         """One line about this scan, for the log. Subclasses tell more."""
         return type(self).__name__
 
+    def check(self) -> None:
+        """Work out the findings from the scan's data. A base Scan holds no data, so it finds nothing.
+
+        Subclasses with data override this. Each one replaces self.findings, so checking twice doesn't double them."""
+        self.findings = []
+
+    def findings_summary(self) -> str:
+        """How many findings there are per severity, worst first, e.g. "3 findings: 1 HIGH, 2 MEDIUM"."""
+        if not self.findings:
+            return "no findings"
+        parts = []
+        for severity in reversed(Severity):  # the enum lists INFO first, so reversed gives HIGH first
+            count = 0
+            for finding in self.findings:
+                if finding.severity is severity:
+                    count += 1
+            if count > 0:
+                parts.append(f"{count} {severity.value}")
+        word = "finding" if len(self.findings) == 1 else "findings"
+        return f"{len(self.findings)} {word}: " + ", ".join(parts)
+
 
 # Commands each topic method collects. Every one must also be in READ_COMMANDS, or run() refuses it.
 DEVICE_INFO_COMMANDS = ("show version",)
@@ -59,8 +82,6 @@ class StaticScan(Scan):
     # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
     # A command that fails after connecting is stored in outputs instead, starting with COMMAND_FAILED.
     errors: dict[str, str] = field(default_factory=dict)
-    # The problems the rules found, filled by check() from outputs. Not saved: check() works them out again.
-    findings: list[Finding] = field(default_factory=list)
 
     def summary(self) -> str:
         """The scan type, how many hosts it covered, and how many connections and commands failed."""

@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 752 passed.
+  Expected: 756 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -101,8 +101,9 @@ Update this section in the commit of every step.
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age and F7 password recovery rules done. Next: maybe crash
      reload reasons (show version), or move on to the next command (Milestone 4/7).
-  Still open, smaller: F5b (run_static_scan calls check() itself, the summary counts findings; the menu does it
-  temporarily now with print_findings).
+  4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
+     findings, check() (finds nothing) and findings_summary(). [ ] F5b2: Project.check_scan(scan) for any Scan
+     (check + CHECK log line), the menu calls it. [ ] F5c: "Check scan" in the scan menu: pick a saved scan, check it.
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -241,7 +242,9 @@ Update this section in the commit of every step.
   [x] F4: `rules.py`, `check_config_register(host_ip, facts)`: 0x2142 -> one HIGH finding, anything else or
       unknown (None) -> []. Rules are plain functions (decided by me).
   [x] F5a: StaticScan.findings and check(), run_rules, findings never written to the scan file.
-  [ ] F5b: run_static_scan calls check(), the menu prints the findings after a scan.
+  [ ] F5b: checking a scan is its own step, never inside run_static_scan (decided by me): the caller decides when.
+      [x] F5b1: findings, check() and findings_summary() moved to / added on base Scan, so any scan can be checked.
+      [ ] F5b2: Project.check_scan(scan): scan.check(), then a CHECK INFO log line with findings_summary().
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't
