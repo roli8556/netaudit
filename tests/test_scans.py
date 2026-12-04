@@ -214,6 +214,23 @@ def test_every_device_info_command_is_an_allowed_read_command() -> None:
     assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
 
 
+def test_collect_running_config_stores_it_under_the_hosts_ip() -> None:
+    """show running-config is sent once, and its output stored next to what the host already has."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
+    connection = FakeConnection("192.0.2.11")
+    scan.collect_running_config(connection)
+    assert connection.sent == ["show running-config"]
+    assert scan.outputs["192.0.2.11"] == {
+        "show version": "kept",
+        "show running-config": "output of show running-config on 192.0.2.11",
+    }
+
+
+def test_show_running_config_is_an_allowed_read_command() -> None:
+    """Without it in READ_COMMANDS, run() would refuse it, and only against a real device."""
+    assert "show running-config" in READ_COMMANDS
+
+
 class FailingConnection(FakeConnection):
     """A connection whose run raises the given error on one command, like a device that stops answering."""
 
@@ -268,7 +285,7 @@ def test_collect_runs_every_topic() -> None:
     scan = StaticScan()
     connection = FakeConnection("192.0.2.11")
     scan.collect(connection)
-    assert connection.sent == list(DEVICE_INFO_COMMANDS)
+    assert connection.sent == list(DEVICE_INFO_COMMANDS) + ["show running-config"]
 
 
 def test_collect_stops_at_a_failed_command() -> None:

@@ -19,7 +19,7 @@ from netaudit.host import Host, is_valid_host_public_key
 ConfirmHostKey = Callable[[str, str], bool]
 
 # The only commands run() sends: read-only, matched exactly. Never filled from a project file or device output.
-READ_COMMANDS = frozenset({"show version"})
+READ_COMMANDS = frozenset({"show version", "show running-config"})
 
 
 class CommandFailed(Exception):

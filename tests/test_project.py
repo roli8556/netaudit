@@ -1018,8 +1018,14 @@ def test_run_scan_collects_from_every_host_and_saves_it(
     scan = StaticScan()
     created.run_scan(scan)
     assert scan.outputs == {
-        "192.0.2.11": {"show version": "output of show version on 192.0.2.11"},
-        "192.0.2.12": {"show version": "output of show version on 192.0.2.12"},
+        "192.0.2.11": {
+            "show version": "output of show version on 192.0.2.11",
+            "show running-config": "output of show running-config on 192.0.2.11",
+        },
+        "192.0.2.12": {
+            "show version": "output of show version on 192.0.2.12",
+            "show running-config": "output of show running-config on 192.0.2.12",
+        },
     }
     assert scan.errors == {}
     assert created.scans == [scan]

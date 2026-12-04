@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 817 passed.
+  Expected: 819 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -100,7 +100,8 @@ Update this section in the commit of every step.
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
-     Next: the next show command (Milestone 4/7), its own parser and rules.
+     Next: show running-config (R below). R1 done: collected in StaticScan. Now R2: a sanitized sample
+     from SW1 in tests/samples/ (I get it from the lab), then R3 the parser, R4 the first config rule.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
@@ -284,6 +285,12 @@ Update this section in the commit of every step.
       (dict order is the priority). LOW: power, stack heartbeat/incompatibility. MEDIUM: software crashes,
       "error". HIGH: hardware faults, thermal/fan, "break" (console break, first step of password recovery).
       No finding: power-on, Reload Command, Unknown reason (IOL always), Stack Merge/election, resets, LocalSoft.
+- [ ] R. show running-config, then many rules against it (decided by me 2026-12-04)
+  [x] R1: "show running-config" in READ_COMMANDS, StaticScan.collect_running_config (no command tuple constant,
+      decided by me), run by collect after device info. Netmiko doesn't run enable: below privilege 15 the
+      config can be partial, so rules must not report "passed" from it until the privilege level is checked.
+  [ ] R2: a sanitized sample from SW1 (no secrets, hashes, usernames or real hostnames: public repo).
+  [ ] R3: ParseShowRunningConfig. [ ] R4: the first config rule (BPDU guard on access ports).
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -425,6 +432,10 @@ Order: A, C, D (structure), then B (encryption), then E.
   `with Connection(...) as connection:` (the short form, decided by me): a new key is only stored if the whole login
   worked, so a trusted key with a failed login is asked again next time. Never read `connection` after the `with`
   in a loop: if __enter__ failed it still holds the previous host's connection.
+- The running-config is stored in the scan like any other output, not in configs/ (decided by me 2026-12-04):
+  the scan stays the one full record, check() needs one source, two copies can't disagree, and an old scan is
+  re-checked with the config it had then. configs/ comes when a feature needs a separate file (view/diff/backup,
+  at the latest the backup before applying fixes in Milestone 9), derived from a scan, never read by rules.
 - Two kinds of scan (decided by me): StaticScan (collects configs and show output, then checks them) and LiveScan
   (monitors the network while it runs, Milestone 10, not written yet). One scan covers many hosts.
 - A host that fails doesn't fail the scan (decided by me). `scan.errors` is only for hosts we couldn't connect to.

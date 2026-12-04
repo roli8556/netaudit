@@ -134,10 +134,16 @@ class StaticScan(Scan):
 
         A failed command is stored in outputs and raises CommandFailed, which stops the rest for this host."""
         self.collect_device_info(connection)
+        self.collect_running_config(connection)
 
     def collect_device_info(self, connection: Connection) -> None:
         """Collect what the device is (model, IOS version) from the open connection's host."""
         self._collect(connection, DEVICE_INFO_COMMANDS)
+
+    def collect_running_config(self, connection: Connection) -> None:
+        """Collect the running configuration of the open connection's host. Below privilege 15 the device can
+        leave parts out: rules must not report "passed" from it until the privilege level is checked."""
+        self._collect(connection, ("show running-config",))  # the comma makes it a tuple of one command
 
     def _collect(self, connection: Connection, commands: tuple[str, ...]) -> None:
         """Run each command on the open connection and store its output under the host's IP.
