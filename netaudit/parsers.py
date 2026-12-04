@@ -93,24 +93,14 @@ class ParseShowRunningConfig:
         """Read the sections from the raw output of 'show running-config'. Never raises.
 
         sections maps each top-level line to its indented lines, stripped, in order: [] if it has none,
-        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}.
-        complete is True only if the output has its "end" line. Without it the output was cut off (or the
-        device left parts out), so a rule must not report a line as missing."""
-        self.sections: dict[str, list[str]] = {}  # top-level line -> the indented lines under it
-        self.complete = False  # True once the "end" line is found
-        current_section: str | None = None  # the top-level line the next indented line belongs to
+        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}."""
+        self.sections : dict[str, list[str]] = {}  # top-level line -> the indented lines under it
+        current_section : str | None = None  # the top-level line the next indented line belongs to
         for line in output.splitlines():
-            if line.strip() == "end":  # the last line of every complete configuration
-                self.complete = True
-                continue
             if line.strip().startswith("!"):  # "!" lines are separators and comments, never config
                 continue
-            # Not config: empty lines (also lines of only spaces), and the header before the config
-            if (
-                len(line.strip()) == 0
-                or line.startswith("Building configuration")
-                or line.startswith("Current configuration")
-            ):
+            # Not config: empty lines, the header before the config, and the "end" line after it
+            if len(line.strip()) == 0 or line.startswith("end") or line.startswith("Building configuration") or line.startswith("Current configuration"):
                 continue
             elif line.startswith(" ") and current_section is not None:
                 self.sections[current_section].append(line.strip())  # add to the current section

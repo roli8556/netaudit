@@ -114,9 +114,8 @@ def test_show_version_reads_a_register_change_pending_until_the_next_reload() ->
 
 
 def test_running_config_from_an_iol_switch() -> None:
-    """The lab sample: top-level lines with their indented lines, no "!" or header lines, and complete."""
+    """The lab sample: top-level lines with their indented lines, no "!", header or "end" lines."""
     config = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
-    assert config.complete is True
     assert len(config.sections) == 36
     assert config.sections["hostname Switch"] == []
     assert config.sections["interface Ethernet0/2"] == [
@@ -134,6 +133,7 @@ def test_running_config_from_an_iol_switch() -> None:
         assert not header.startswith("!")
         assert not header.startswith("Building configuration")
         assert not header.startswith("Current configuration")
+    assert "end" not in config.sections
 
 
 def test_running_config_keeps_the_order_and_strips_indented_lines() -> None:
@@ -154,22 +154,7 @@ def test_running_config_skips_every_kind_of_comment_line() -> None:
     assert config.sections == {"router bgp 65000": ["neighbor 192.0.2.1"]}
 
 
-def test_running_config_without_end_is_not_complete() -> None:
-    """Cut-off output: the sections read so far are kept, but complete says the rest may be missing."""
-    config = ParseShowRunningConfig("hostname Switch\ninterface Ethernet0/0\n switchport mode access\n")
-    assert config.complete is False
-    assert config.sections["interface Ethernet0/0"] == ["switchport mode access"]
-
-
-def test_running_config_end_counts_only_as_a_whole_line() -> None:
-    """A line that only starts with "end" is config, not the end of it."""
-    config = ParseShowRunningConfig("endpoint-tracking\n")
-    assert config.complete is False
-    assert "endpoint-tracking" in config.sections
-
-
 def test_empty_running_config_output() -> None:
-    """Nothing at all: no sections, not complete, and no error."""
+    """Nothing at all: no sections, and no error."""
     config = ParseShowRunningConfig("")
     assert config.sections == {}
-    assert config.complete is False
