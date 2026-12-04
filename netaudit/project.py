@@ -288,6 +288,18 @@ class Project:
         self.log.write(LogEntry(f"{scan.summary()}, saved as {path.name}", LogCategory.SCAN), self.enc_handler)
         return path
 
+    def check_scan(self, scan: Scan) -> None:
+        """Work out the scan's findings (scan.check) and log how many there are, per severity.
+
+        Any kind of scan, new or loaded. A scan that was never written has no file name, so the log names its type.
+        Raises OSError or ValueError from check() if index.json can't be read; then nothing is logged."""
+        scan.check()
+        if scan.path is None:
+            name = f"a {type(scan).__name__}"
+        else:
+            name = scan.path.name
+        self.log.write(LogEntry(f"Checked {name}: {scan.findings_summary()}", LogCategory.CHECK), self.enc_handler)
+
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":
         """Create the project directory, subdirectories, salt file and configuration file, and return the new project.

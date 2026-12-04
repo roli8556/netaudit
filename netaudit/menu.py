@@ -192,7 +192,7 @@ class Menu:
             return
         scan = self.project.run_static_scan()
         print(scan.summary())
-        scan.check()  # TEMPORARY: until run_static_scan calls check() itself (F5b)
+        self.project.check_scan(scan)
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab

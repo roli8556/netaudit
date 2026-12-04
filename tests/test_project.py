@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from netmiko.exceptions import ReadTimeout
 
+import netaudit.scans.scans
 from conftest import PROJECT_PASSWORD
 from netaudit import connection as connection_module
 from netaudit import project as project_module
@@ -409,6 +410,42 @@ def test_add_scan_that_cant_be_written_is_not_kept_or_logged(created: Project) -
     with pytest.raises(OSError):
         created.add_scan(StaticScan())
     assert created.scans == []
+    assert len(created.log.entries) == entries_before
+
+
+@pytest.fixture
+def no_advisory_data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Point check() at an empty advisories folder, never the real ~/.netaudit: the vulnerability rule is skipped."""
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", tmp_path / "advisories")
+
+
+def test_check_scan_finds_and_logs_the_findings(created: Project, no_advisory_data: None) -> None:
+    """The scan gets its findings, and one CHECK line names the file and counts them."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    path = created.add_scan(scan)
+    created.check_scan(scan)
+    assert [finding.rule for finding in scan.findings] == ["config-register"]
+    last = created.log.entries[-1]
+    assert last.message == f"Checked {path.name}: 1 finding: 1 HIGH"
+    assert last.category == LogCategory.CHECK
+    assert last.level == LogLevel.INFO
+
+
+def test_check_scan_of_an_unsaved_scan_names_its_type(created: Project, no_advisory_data: None) -> None:
+    """A scan that was never written has no file name: the log line says which kind of scan it was."""
+    created.check_scan(Scan())
+    assert created.log.entries[-1].message == "Checked a Scan: no findings"
+
+
+def test_check_scan_that_fails_logs_nothing(created: Project, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A damaged index.json makes check() raise ValueError: the error goes up and no CHECK line is written."""
+    folder = tmp_path / "advisories"
+    folder.mkdir()
+    (folder / "index.json").write_text("not json")
+    monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError):
+        created.check_scan(StaticScan(outputs={"192.0.2.11": {"show version": "Cisco IOS Software"}}))
     assert len(created.log.entries) == entries_before
 
 
