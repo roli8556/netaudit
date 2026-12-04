@@ -172,14 +172,41 @@ class Menu:
             print()
             print("Scan")
             print("  1. Static scan")
+            print("  C. Check Scan")
             print("  q. Back")
             choice = self.ask("Choose: ")
+            choice = choice.lower()
             if choice == "1":
                 self.run_scan_menu(StaticScan())
-            elif choice.lower() == "q":
+            elif choice == "c":
+                self.run_check_scan_menu()
+            elif choice == "q":
                 return
             else:
-                print("Please type 1 or q.", file=sys.stderr)
+                print("Please type 1, c or q.", file=sys.stderr)
+
+    def run_check_scan_menu(self) -> None:
+        """Show the project's scans, ask for the number of one, check it and print its findings.
+
+        The list is project.scans: the scans loaded with the project plus those made since. q goes back.
+        Raises ValueError for a number that isn't in the list or a damaged index.json, and OSError if
+        index.json can't be read (project_menu shows both)."""
+        if not self.project.scans:
+            print("No scans stored on disk.")
+            return
+        for number, scan in enumerate(self.project.scans, start=1):
+            print(f"  {number}. {scan.performed_at:%Y-%m-%d %H:%M:%S}: {scan.summary()}")
+        answer = self.ask("Number of the scan to check (q to go back): ")
+        if answer.lower() == "q":
+            return
+        # isascii first: isdigit alone would accept ², which int() refuses
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(self.project.scans):
+            raise ValueError(f"{answer!r} is not a scan number from 1 to {len(self.project.scans)}")
+        scan = self.project.scans[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
+        self.project.check_scan(scan)
+        if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
+            print("No advisory data yet: known vulnerabilities were not checked.")
+        self.print_findings(scan)
 
     def run_scan_menu(self, scan: Scan) -> None:
         """Run scan on the hosts that logged in at the last connectivity check and print its summary.

@@ -1,6 +1,7 @@
 """Tests for netaudit/menu.py."""
 
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -1269,7 +1270,78 @@ def test_scan_menu_refuses_other_choices(
     """Only the listed choices work."""
     fake_input(monkeypatch, ["2", "q"])
     two_hosts.scan_menu()
-    assert "Please type 1 or q." in capsys.readouterr().err
+    assert "Please type 1, c or q." in capsys.readouterr().err
+
+
+def test_scan_menu_c_opens_check_scan(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """c (or C) opens the check scan menu, then the scan menu comes back."""
+    calls: list[str] = []
+    monkeypatch.setattr(Menu, "run_check_scan_menu", lambda menu: calls.append("check"))
+    fake_input(monkeypatch, ["c", "C", "q"])
+    two_hosts.scan_menu()
+    assert calls == ["check", "check"]
+
+
+def two_saved_scans(menu: Menu) -> StaticScan:
+    """Give the menu's project two scans (not written to disk) and return the second, which has a finding."""
+    first = StaticScan(performed_at=datetime(2026, 1, 1, 10, 0, 0), outputs={"192.0.2.11": {}})
+    second = StaticScan(
+        performed_at=datetime(2026, 1, 2, 11, 30, 0),
+        outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}},
+    )
+    menu.project.scans = [first, second]
+    return second
+
+
+def test_check_scan_menu_lists_the_scans_and_checks_the_one_picked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """Each scan is listed with its number and time; the picked one is checked, logged and its findings printed."""
+    second = two_saved_scans(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["2"])
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "  1. 2026-01-01 10:00:00: StaticScan: 1 hosts" in out
+    assert "  2. 2026-01-02 11:30:00: StaticScan: 1 hosts" in out
+    assert [finding.rule for finding in second.findings] == ["config-register"]
+    assert two_hosts.project.log.entries[-1].category == LogCategory.CHECK
+    assert "HIGH: config-register on 192.0.2.11" in out
+    assert "No advisory data yet" in out  # tmp_path has no index.json
+
+
+def test_check_scan_menu_q_checks_nothing(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu
+) -> None:
+    """q goes back without checking."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["q"])
+    two_hosts.run_check_scan_menu()
+
+
+@pytest.mark.parametrize("answer", ["0", "3", "-1", "x", "²"])
+def test_check_scan_menu_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str
+) -> None:
+    """0 would be index -1 (the last scan) and 3 is past the end: both, and non-numbers, are a ValueError."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    fake_input(monkeypatch, [answer])
+    with pytest.raises(ValueError, match="is not a scan number from 1 to 2"):
+        two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_without_scans_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """No scans: it says so and returns without asking for a number."""
+    two_hosts.project.scans = []
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
+    two_hosts.run_check_scan_menu()
+    assert "No scans stored on disk." in capsys.readouterr().out
 
 
 def test_project_menu_opens_the_scan_menu(
