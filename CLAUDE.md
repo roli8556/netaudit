@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 759 passed.
+  Expected: 761 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -246,6 +246,11 @@ Update this section in the commit of every step.
       [x] F5b1: findings, check() and findings_summary() moved to / added on base Scan, so any scan can be checked.
       [x] F5b2: Project.check_scan(scan): scan.check(), then a CHECK INFO log line with findings_summary()
       ("Checked <file>: 1 finding: 1 HIGH", "a <Type>" if never written). The menu calls it after a static scan.
+      [x] F5b3: errors and collect() on base Scan (decided by me: any scan that connects can fail to connect;
+      base collect does nothing), so Project can run any kind of scan.
+      [ ] F5b4: Project.run_static_scan() -> run_scan(scan: Scan) -> Scan, the caller makes the scan.
+      [ ] F5b5 (next prompt, decided by me): static_scan_menu -> run_scan_menu(scan), then asks
+      "Check it for problems now? [y/N]"; yes = check_scan + print_findings (scan: Scan).
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't

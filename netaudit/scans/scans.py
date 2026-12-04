@@ -21,6 +21,9 @@ class Scan:
     # Subclasses must store host IPs, never Host objects: asdict would write out their passwords
     performed_at: datetime = field(default_factory=datetime.now)
     path: Path | None = None  # where the scan was written, if it was written to disk
+    # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
+    # A command that fails after connecting is a subclass's business (StaticScan stores it in outputs).
+    errors: dict[str, str] = field(default_factory=dict)
     # The problems the rules found, filled by check(). Not saved: check() works them out again from the data.
     findings: list[Finding] = field(default_factory=list)
 
@@ -45,6 +48,11 @@ class Scan:
     def summary(self) -> str:
         """One line about this scan, for the log. Subclasses tell more."""
         return type(self).__name__
+
+    def collect(self, connection: Connection) -> None:
+        """Collect this scan's data from the open connection's host. A base Scan collects nothing.
+
+        Subclasses override this. A failed command raises CommandFailed, which stops the rest for this host."""
 
     def check(self) -> None:
         """Work out the findings from the scan's data. A base Scan holds no data, so it finds nothing.
@@ -79,9 +87,8 @@ class StaticScan(Scan):
     One scan covers many hosts. A host that fails doesn't fail the scan: its error is kept in errors."""
     # Host IP -> command -> the device's raw output, e.g. {"192.0.2.11": {"show version": "Cisco IOS ..."}}
     outputs: dict[str, dict[str, str]] = field(default_factory=dict)
-    # Host IP -> why connecting to it failed, e.g. {"192.0.2.12": "Timed out"}. Never a password.
-    # A command that fails after connecting is stored in outputs instead, starting with COMMAND_FAILED.
-    errors: dict[str, str] = field(default_factory=dict)
+    # errors comes from Scan. A command that fails after connecting is stored in outputs instead, starting with
+    # COMMAND_FAILED.
 
     def summary(self) -> str:
         """The scan type, how many hosts it covered, and how many connections and commands failed."""

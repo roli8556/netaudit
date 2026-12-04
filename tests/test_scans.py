@@ -60,6 +60,7 @@ def test_write_includes_subclass_data(tmp_path: Path, enc_handler: EncHandler) -
     assert json.loads(enc_handler.decrypt(path.read_bytes())) == {
         "type": "FakeScan",
         "performed_at": "2026-01-02T03:04:05.000006",
+        "errors": {},
         "host_ip": "192.0.2.11",
         "vlans": [10, 20],
     }
@@ -120,6 +121,22 @@ def test_scan_with_a_path_can_be_written(tmp_path: Path, enc_handler: EncHandler
     """A scan that knows its path can still be written."""
     scan = Scan(path=tmp_path / "earlier.scan.enc")
     assert scan.write(tmp_path, enc_handler).is_file()
+
+
+def test_base_scan_saves_its_errors(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """errors is on every scan, not only StaticScan, and is written to the file."""
+    scan = Scan(errors={"192.0.2.12": "Timed out"})
+    path = scan.write(tmp_path, enc_handler)
+    assert json.loads(enc_handler.decrypt(path.read_bytes()))["errors"] == {"192.0.2.12": "Timed out"}
+
+
+def test_base_scan_collect_sends_nothing() -> None:
+    """A base Scan collects nothing: no command is sent and nothing is stored."""
+    connection = FakeConnection("192.0.2.11")
+    scan = Scan()
+    scan.collect(connection)
+    assert connection.sent == []
+    assert scan.errors == {} and scan.findings == []
 
 
 def test_static_scan_is_a_known_type() -> None:
