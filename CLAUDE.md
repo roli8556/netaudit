@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 795 passed.
+  Expected: 801 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -258,7 +258,7 @@ Update this section in the commit of every step.
       Menu tests pass their own scan in, and fake run_scan returns the scan it gets.
   [x] F5c (written by me): Menu.run_check_scan_menu, "c" in the scan menu. Lists project.scans (number, time,
       summary), a number outside 1..len is a ValueError (0 would be index -1), then check_scan + print_findings.
-  [ ] F5d: check one host of a scan or all (decided by me). show_hosts and choose_host take IPs, never Hosts
+  [x] F5d: check one host of a scan or all (decided by me). show_hosts and choose_host take IPs, never Hosts
       (decided by me: one input and return type, and a scan's hosts can be picked even if removed from the
       project since). An IP of a project host shows its full row (Connected too), any other "-" and
       "not in the project".
@@ -266,7 +266,9 @@ Update this section in the commit of every step.
       project's IPs. [x] F5d3: Scan.get_host_ips() -> set (base: errors, StaticScan: outputs | errors), summary() uses it.
       [x] F5d4: check(host_ip=None), check_scan(scan, host_ip=None), log "... for <ip>". check_scan refuses
       (ValueError) an IP not in scan.get_host_ips(): "no findings" for it would look like a clean host.
-      [ ] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]", o -> choose_host(sorted(scan.get_host_ips())).
+      [x] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]" (other answers: ValueError),
+      o -> choose_host(sorted(scan.get_host_ips())). A host in scan.errors isn't checked: the menu says it
+      couldn't be connected to (decided by me: "No findings." would look like a clean host).
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't

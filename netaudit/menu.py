@@ -198,11 +198,14 @@ class Menu:
                 print("Please type 1, c or q.", file=sys.stderr)
 
     def run_check_scan_menu(self) -> None:
-        """Show the project's scans, ask for the number of one, check it and print its findings.
+        """Show the project's scans, ask for the number of one, then whether to check all its hosts or one,
+        check it and print its findings.
 
-        The list is project.scans: the scans loaded with the project plus those made since. q goes back.
-        Raises ValueError for a number that isn't in the list or a damaged index.json, and OSError if
-        index.json can't be read (project_menu shows both)."""
+        The list is project.scans: the scans loaded with the project plus those made since. For one host, every IP
+        in the scan can be picked, also one removed from the project since. A host the scan couldn't connect to
+        isn't checked (no data): the menu says so. q goes back. Raises ValueError for a number that isn't in a
+        list, an answer that isn't a or o, or a damaged index.json, and OSError if index.json can't be read
+        (project_menu shows both)."""
         if not self.project.scans:
             print("No scans stored on disk.")
             return
@@ -215,7 +218,23 @@ class Menu:
         if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(self.project.scans):
             raise ValueError(f"{answer!r} is not a scan number from 1 to {len(self.project.scans)}")
         scan = self.project.scans[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
-        self.project.check_scan(scan)
+        host_ip = None  # None = every host in the scan
+        which = input("Check all hosts or one? [A/o]: ").strip().lower()
+        if which not in ("", "a", "o"):
+            raise ValueError(f"{which!r} is not a or o")
+        if which == "o":
+            ips = sorted(scan.get_host_ips())  # a set has no order: sorted gives the same numbers every time
+            if not ips:
+                print("This scan has no hosts.")
+                return
+            host_ip = self.choose_host(ips)
+            if host_ip is None:  # q
+                return
+            if host_ip in scan.errors:  # nothing was collected, so "No findings." would look like a clean host
+                reason = make_printable(scan.errors[host_ip])  # the reason can hold device text
+                print(f"{host_ip} couldn't be connected to during this scan, so there is nothing to check: {reason}")
+                return
+        self.project.check_scan(scan, host_ip)
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)

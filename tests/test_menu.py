@@ -1239,7 +1239,7 @@ def test_run_scan_menu_without_yes_doesnt_check(
     """No, or just Enter: the summary is printed, but the scan isn't checked or logged as checked."""
     scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
     monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
-    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
     fake_input(monkeypatch, [answer])
     two_hosts.project.connectivity = {"192.0.2.11": None}
     two_hosts.run_scan_menu(scan)
@@ -1358,7 +1358,7 @@ def test_check_scan_menu_lists_the_scans_and_checks_the_one_picked(
     """Each scan is listed with its number and time; the picked one is checked, logged and its findings printed."""
     second = two_saved_scans(two_hosts)
     use_advisory_folder(monkeypatch, tmp_path)
-    fake_input(monkeypatch, ["2"])
+    fake_input(monkeypatch, ["2", ""])  # Enter = all hosts
     two_hosts.run_check_scan_menu()
     out = capsys.readouterr().out
     assert "  1. 2026-01-01 10:00:00: StaticScan: 1 hosts" in out
@@ -1369,12 +1369,90 @@ def test_check_scan_menu_lists_the_scans_and_checks_the_one_picked(
     assert "No advisory data yet" in out  # tmp_path has no index.json
 
 
+def one_scan_of_three_hosts(menu: Menu) -> StaticScan:
+    """Give the menu's project one scan: .11 and .99 (not in the project) with 0x2142, .12 couldn't connect."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.99": {"show version": "Configuration register is 0x2142"},
+        },
+        errors={"192.0.2.12": "Timed out"},
+    )
+    menu.project.scans = [scan]
+    return scan
+
+
+def test_check_scan_menu_a_checks_every_host(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, tmp_path: Path
+) -> None:
+    """a (or Enter, in the test above) checks every host in the scan."""
+    scan = one_scan_of_three_hosts(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["1", "A"])
+    two_hosts.run_check_scan_menu()
+    assert sorted(finding.host_ip for finding in scan.findings) == ["192.0.2.11", "192.0.2.99"]
+
+
+def test_check_scan_menu_o_lists_the_scans_ips_and_checks_the_one_picked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """The scan's IPs are listed sorted, also one not in the project, and only the picked one is checked."""
+    scan = one_scan_of_three_hosts(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["1", "o", "3"])  # sorted: .11, .12, .99
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "not in the project" in out
+    assert [finding.host_ip for finding in scan.findings] == ["192.0.2.99"]
+    assert two_hosts.project.log.entries[-1].message.endswith("for 192.0.2.99: 1 finding: 1 HIGH")
+
+
+def test_check_scan_menu_host_that_couldnt_connect_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """A host with only an error has no data: the menu says why instead of printing "No findings."."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "o", "2"])
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "192.0.2.12 couldn't be connected to during this scan, so there is nothing to check: Timed out" in out
+    assert "No findings." not in out
+
+
+def test_check_scan_menu_o_then_q_checks_nothing(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """q at the host list goes back without checking."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "o", "q"])
+    two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_refuses_an_answer_that_isnt_a_or_o(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """A typo is an error, not quietly "all hosts"."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "x"])
+    with pytest.raises(ValueError, match="'x' is not a or o"):
+        two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_one_host_of_a_scan_without_hosts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """A scan that covered no hosts has none to pick: it says so instead of asking for a number."""
+    two_hosts.project.scans = [StaticScan()]
+    fake_input(monkeypatch, ["1", "o"])  # a third input() would raise StopIteration
+    two_hosts.run_check_scan_menu()
+    assert "This scan has no hosts." in capsys.readouterr().out
+
+
 def test_check_scan_menu_q_checks_nothing(
     monkeypatch: pytest.MonkeyPatch, two_hosts: Menu
 ) -> None:
     """q goes back without checking."""
     two_saved_scans(two_hosts)
-    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
     fake_input(monkeypatch, ["q"])
     two_hosts.run_check_scan_menu()
 
@@ -1385,7 +1463,7 @@ def test_check_scan_menu_refuses_a_number_not_in_the_list(
 ) -> None:
     """0 would be index -1 (the last scan) and 3 is past the end: both, and non-numbers, are a ValueError."""
     two_saved_scans(two_hosts)
-    monkeypatch.setattr(Project, "check_scan", lambda project, scan: pytest.fail("must not check"))
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
     fake_input(monkeypatch, [answer])
     with pytest.raises(ValueError, match="is not a scan number from 1 to 2"):
         two_hosts.run_check_scan_menu()
