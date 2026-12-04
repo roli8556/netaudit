@@ -80,3 +80,40 @@ class ParseShowVersion:
         self.password_recovery: bool | None = None
         if recovery_line:
             self.password_recovery = recovery_line.group(1).lower() == "enabled"  # True or False
+
+
+class ParseShowRunningConfig:
+    """The structure of 'show running-config': every top-level line and the indented lines under it.
+
+    Rules ask it what they need, e.g. "ip http server" in sections, or the lines of
+    sections["interface Ethernet0/0"]. Known limit: the text of a banner isn't indented, so its lines would
+    look like top-level lines."""
+
+    def __init__(self, output: str) -> None:
+        """Read the sections from the raw output of 'show running-config'. Never raises.
+
+        sections maps each top-level line to its indented lines, stripped, in order: [] if it has none,
+        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}.
+        complete is True only if the output has its "end" line. Without it the output was cut off (or the
+        device left parts out), so a rule must not report a line as missing."""
+        self.sections: dict[str, list[str]] = {}  # top-level line -> the indented lines under it
+        self.complete = False  # True once the "end" line is found
+        current_section: str | None = None  # the top-level line the next indented line belongs to
+        for line in output.splitlines():
+            if line.strip() == "end":  # the last line of every complete configuration
+                self.complete = True
+                continue
+            if line.strip().startswith("!"):  # "!" lines are separators and comments, never config
+                continue
+            # Not config: empty lines (also lines of only spaces), and the header before the config
+            if (
+                len(line.strip()) == 0
+                or line.startswith("Building configuration")
+                or line.startswith("Current configuration")
+            ):
+                continue
+            elif line.startswith(" ") and current_section is not None:
+                self.sections[current_section].append(line.strip())  # add to the current section
+            else:
+                current_section = line.strip()  # new section header
+                self.sections[current_section] = []  # initialize the list for this section

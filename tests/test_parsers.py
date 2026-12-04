@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from netaudit.parsers import ParseShowVersion
+from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -111,3 +111,65 @@ def test_show_version_reads_a_register_change_pending_until_the_next_reload() ->
     facts = ParseShowVersion("Configuration register is 0x0 (will be 0x2142 at next reload)\n")
     assert facts.config_register == "0x0"
     assert facts.next_config_register == "0x2142"
+
+
+def test_running_config_from_an_iol_switch() -> None:
+    """The lab sample: top-level lines with their indented lines, no "!" or header lines, and complete."""
+    config = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    assert config.complete is True
+    assert len(config.sections) == 36
+    assert config.sections["hostname Switch"] == []
+    assert config.sections["interface Ethernet0/2"] == [
+        "switchport access vlan 99",
+        "switchport mode access",
+        "switchport nonegotiate",
+    ]
+    assert config.sections["line vty 0 4"] == ["login local", "transport input ssh"]
+    assert config.sections["crypto pki certificate chain TP-self-signed-1234567"] == [
+        "certificate self-signed 01",
+        "quit",
+    ]
+    assert "ip cef" in config.sections  # the device's trailing spaces are gone
+    for header in config.sections:
+        assert not header.startswith("!")
+        assert not header.startswith("Building configuration")
+        assert not header.startswith("Current configuration")
+
+
+def test_running_config_keeps_the_order_and_strips_indented_lines() -> None:
+    """Sections come in the device's order, and an indented line loses its spaces on both sides."""
+    output = "hostname Switch\ninterface Ethernet0/0\n switchport mode access   \n  description uplink\nend\n"
+    config = ParseShowRunningConfig(output)
+    assert config.sections == {
+        "hostname Switch": [],
+        "interface Ethernet0/0": ["switchport mode access", "description uplink"],
+    }
+    assert list(config.sections) == ["hostname Switch", "interface Ethernet0/0"]
+
+
+def test_running_config_skips_every_kind_of_comment_line() -> None:
+    """A bare "!", one with trailing spaces, a "! text" comment and an indented "!" are all skipped."""
+    output = "!\n!         \n! Last configuration change at 11:56:14 UTC\nrouter bgp 65000\n !\n neighbor 192.0.2.1\nend\n"
+    config = ParseShowRunningConfig(output)
+    assert config.sections == {"router bgp 65000": ["neighbor 192.0.2.1"]}
+
+
+def test_running_config_without_end_is_not_complete() -> None:
+    """Cut-off output: the sections read so far are kept, but complete says the rest may be missing."""
+    config = ParseShowRunningConfig("hostname Switch\ninterface Ethernet0/0\n switchport mode access\n")
+    assert config.complete is False
+    assert config.sections["interface Ethernet0/0"] == ["switchport mode access"]
+
+
+def test_running_config_end_counts_only_as_a_whole_line() -> None:
+    """A line that only starts with "end" is config, not the end of it."""
+    config = ParseShowRunningConfig("endpoint-tracking\n")
+    assert config.complete is False
+    assert "endpoint-tracking" in config.sections
+
+
+def test_empty_running_config_output() -> None:
+    """Nothing at all: no sections, not complete, and no error."""
+    config = ParseShowRunningConfig("")
+    assert config.sections == {}
+    assert config.complete is False

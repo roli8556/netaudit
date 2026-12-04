@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 819 passed.
+  Expected: 825 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -100,8 +100,7 @@ Update this section in the commit of every step.
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
-     Next: show running-config (R below). R1 and R2 done. Now R3 the parser, then R4 the first config rule.
-     parsers.py has an UNSANITIZED SW1 config commented out at the bottom: never commit it, delete it first.
+     Next: show running-config (R below). R1, R2 and R3 done. Now R4: the first config rules.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
@@ -292,7 +291,12 @@ Update this section in the commit of every step.
   [x] R2: tests/samples/show_running_config_iol_l2.txt, sanitized (hostname Switch, example.com, 192.0.2.x,
       username auditor, hash and certificate hex removed, trustpoint 1234567). Trailing spaces kept as the
       device prints them. netaudit's user is privilege 15 in the lab, so it is the full config.
-  [ ] R3: ParseShowRunningConfig. [ ] R4: the first config rule (BPDU guard on access ports).
+  [x] R3 (written by me, cleaned up by Claude): ParseShowRunningConfig(output) gives the structure, not named
+      facts (decided by me: dozens of rules will read it). sections = top-level line -> its indented lines
+      (stripped, in order, [] if none). "!" lines (also indented), empty lines and the two header lines are
+      skipped. complete = True only if the "end" line is there: a rule may only report a line as missing
+      when complete. Known limit: banner text isn't indented, so it would look like top-level lines.
+  [ ] R4: the first config rules.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -361,6 +365,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
+  ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines) and complete.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
