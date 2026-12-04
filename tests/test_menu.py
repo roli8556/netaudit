@@ -399,7 +399,7 @@ def test_show_hosts_without_hosts(
     """An empty project says so instead of printing an empty table."""
     menu = Menu()
     menu.project = Project.create(tmp_path / "office", ProjectConfig("office"), PROJECT_PASSWORD)
-    menu.show_hosts()
+    menu.show_hosts(menu.project.hosts)
     out = capsys.readouterr().out
     assert "No hosts yet." in out
     assert "IP" not in out
@@ -411,7 +411,7 @@ def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], sa
                         privilege_level=15))
     menu = Menu()
     menu.project = saved
-    menu.show_hosts()
+    menu.show_hosts(menu.project.hosts)
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
     assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Connected"]
@@ -1141,16 +1141,25 @@ def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixt
     """OK for a host that logged in, the reason for one that didn't, in the last column."""
     reason = "Could not connect to 192.0.2.12: Authentication to device failed."
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
-    two_hosts.show_hosts()
+    two_hosts.show_hosts(two_hosts.project.hosts)
     lines = capsys.readouterr().out.splitlines()
     assert lines[2].endswith("OK")
     assert lines[3].endswith(reason)
 
 
+def test_show_hosts_shows_only_the_hosts_it_gets(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """Given one of the project's two hosts, only that one is listed, numbered 1."""
+    two_hosts.show_hosts([two_hosts.project.hosts[1]])
+    out = capsys.readouterr().out
+    assert "192.0.2.12" in out
+    assert "192.0.2.11" not in out
+    assert out.splitlines()[2].startswith("1   192.0.2.12")
+
+
 def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
     """A reason can hold device text: a line break in it can't start a fake row."""
     two_hosts.project.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
-    two_hosts.show_hosts()
+    two_hosts.show_hosts(two_hosts.project.hosts)
     out = capsys.readouterr().out
     assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
     assert "\nfake row" not in out  # no real line break before it

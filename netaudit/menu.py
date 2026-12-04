@@ -125,7 +125,7 @@ class Menu:
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
             try:
                 if choice == "1":
-                    self.show_hosts()
+                    self.show_hosts(self.project.hosts)
                 elif choice == "2":
                     self.add_host_menu()
                 elif choice == "3":
@@ -141,17 +141,17 @@ class Menu:
             except (ValueError, OSError) as error:
                 print(f"Error: {error}", file=sys.stderr)
 
-    def show_hosts(self) -> None:
-        """Print the open project's hosts as a table, numbered from 1 in list order.
+    def show_hosts(self, hosts: list[Host]) -> None:
+        """Print hosts as a table, numbered from 1 in list order.
 
-        The numbers are only for this list (remove host asks for one), they aren't stored.
+        The numbers are only for this list (choose_host asks for one), they aren't stored.
         Passwords are never shown, only whether there is an enable password."""
         print()
-        if not self.project.hosts:
+        if not hosts:
             print("No hosts yet.")
             return
         print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}Connected")
-        for number, host in enumerate(self.project.hosts, start=1):
+        for number, host in enumerate(hosts, start=1):
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
@@ -443,7 +443,7 @@ class Menu:
             print()
             print("No hosts to remove.")
             return
-        self.show_hosts()
+        self.show_hosts(hosts)
         answer = self.ask("Number of the host to remove (q to go back): ")
         if answer.lower() == "q":
             return
