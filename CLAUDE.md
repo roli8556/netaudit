@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 776 passed.
+  Expected: 785 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -106,7 +106,7 @@ Update this section in the commit of every step.
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
      Scan. [x] F5b5: Menu.run_scan_menu(scan) runs it and asks whether to check now.
      [x] F5c (written by me): "c. Check scan" in the scan menu, Menu.run_check_scan_menu: pick one of
-     project.scans by number, check_scan, print findings. Next: crash reload reasons, or Milestone 4/7.
+     project.scans by number, check_scan, print findings. Now: F5d (check one host or all), steps below.
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -258,6 +258,13 @@ Update this section in the commit of every step.
       Menu tests pass their own scan in, and fake run_scan returns the scan it gets.
   [x] F5c (written by me): Menu.run_check_scan_menu, "c" in the scan menu. Lists project.scans (number, time,
       summary), a number outside 1..len is a ValueError (0 would be index -1), then check_scan + print_findings.
+  [ ] F5d: check one host of a scan or all (decided by me). choose_host(hosts: list[Host]) only, not a second
+      list of IPs (decided by me: one return type). A scan stores IPs, so the menu lists the project's hosts
+      whose IP is in the scan (a host removed since can only be checked with "all").
+      [x] F5d1: show_hosts(hosts) shows the list it gets. [x] F5d2: choose_host(hosts) -> Host | None (q),
+      remove_host_menu uses it. [ ] F5d3: Scan.host_ips() (base: errors, StaticScan: outputs | errors).
+      [ ] F5d4: check(host_ip=None), check_scan(scan, host_ip=None), log "... for <ip>".
+      [ ] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]", o -> choose_host.
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't

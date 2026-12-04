@@ -535,6 +535,42 @@ def two_hosts(saved: Project) -> Menu:
     return menu
 
 
+def test_choose_host_returns_the_host_with_that_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """The hosts are shown, and the number picks from the list it was given."""
+    hosts = two_hosts.project.hosts
+    fake_input(monkeypatch, ["2"])
+    assert two_hosts.choose_host(hosts) is hosts[1]
+    assert "192.0.2.11" in capsys.readouterr().out
+
+
+def test_choose_host_numbers_follow_the_list_it_gets(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """Given only the second host, 1 picks it, and 2 is out of range."""
+    second = two_hosts.project.hosts[1]
+    fake_input(monkeypatch, ["1"])
+    assert two_hosts.choose_host([second]) is second
+    fake_input(monkeypatch, ["2"])
+    with pytest.raises(ValueError, match="is not a host number from 1 to 1"):
+        two_hosts.choose_host([second])
+
+
+def test_choose_host_q_returns_none(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """q (any case) means no host."""
+    fake_input(monkeypatch, ["Q"])
+    assert two_hosts.choose_host(two_hosts.project.hosts) is None
+
+
+@pytest.mark.parametrize("number", ["0", "3", "-1", "abc", "²", "1.0"])
+def test_choose_host_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, number: str
+) -> None:
+    """0 would be index -1 (the last host): only numbers shown in the list are accepted."""
+    fake_input(monkeypatch, [number])
+    with pytest.raises(ValueError, match="is not a host number from 1 to 2"):
+        two_hosts.choose_host(two_hosts.project.hosts)
+
+
 def test_remove_host_by_number(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:

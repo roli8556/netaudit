@@ -432,6 +432,19 @@ class Menu:
         if reason is not None:
             print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
+    def choose_host(self, hosts: list[Host]) -> Host | None:
+        """Show hosts with show_hosts and ask for the number of one. Return it, or None for q.
+
+        The caller checks first that hosts isn't empty. Raises ValueError for a number that isn't in the list."""
+        self.show_hosts(hosts)
+        answer = self.ask("Number of the host (q to go back): ")
+        if answer.lower() == "q":
+            return None
+        # isascii first: isdigit alone would accept ², which int() refuses
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(hosts):
+            raise ValueError(f"{answer!r} is not a host number from 1 to {len(hosts)}")
+        return hosts[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
+
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
 
@@ -443,14 +456,9 @@ class Menu:
             print()
             print("No hosts to remove.")
             return
-        self.show_hosts(hosts)
-        answer = self.ask("Number of the host to remove (q to go back): ")
-        if answer.lower() == "q":
+        host = self.choose_host(hosts)
+        if host is None:  # q
             return
-        # isascii first: isdigit alone would accept ², which int() refuses
-        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(hosts):
-            raise ValueError(f"{answer!r} is not a host number from 1 to {len(hosts)}")
-        host = hosts[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
         confirm = input(f"Remove {host.ip}? Its login is deleted too. [y/N]: ").strip().lower()
         if confirm not in ("", "y", "n"):
             raise ValueError(f"{confirm!r} is not y or n")
