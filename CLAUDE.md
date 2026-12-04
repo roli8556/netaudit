@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 801 passed.
+  Expected: 817 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -99,14 +99,14 @@ Update this section in the commit of every step.
      Still to decide: what Ctrl+C during the download should do (now it closes netaudit, resumes next start).
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
-  3. V7 done (V7c/V7d dropped). F6 software age and F7 password recovery rules done. Next: maybe crash
-     reload reasons (show version), or move on to the next command (Milestone 4/7).
+  3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
+     Next: the next show command (Milestone 4/7), its own parser and rules.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
      Scan. [x] F5b5: Menu.run_scan_menu(scan) runs it and asks whether to check now.
      [x] F5c (written by me): "c. Check scan" in the scan menu, Menu.run_check_scan_menu: pick one of
-     project.scans by number, check_scan, print findings. Now: F5d (check one host or all), steps below.
+     project.scans by number, check_scan, print findings. [x] F5d: check one host or all (steps below).
 - Tried in the lab (worked): connectivity check, wrong password shown, static scan, config register finding.
 - Went through tests together: test_main.py, test_host.py, fake_input and the first tests in test_menu.py.
   Not yet: test_scans.py, test_log.py, test_project.py, the rest of test_menu.py.
@@ -279,6 +279,11 @@ Update this section in the commit of every step.
       enabled/disabled." (any case), None if the line isn't printed (IOL, routers, older images).
       [x] F7b: check_password_recovery: True = one MEDIUM finding, False or None = none (is not True).
       Fix: back up the config first (recovery then erases it), then no service password-recovery.
+  [x] F8: check_reload_reason: "Last reload reason" not on purpose. RELOAD_REASON_WORDS (decided by me: split
+      by severity) maps LOW/MEDIUM/HIGH to tuples of lower-case parts, checked LOW to HIGH, the last match wins
+      (dict order is the priority). LOW: power, stack heartbeat/incompatibility. MEDIUM: software crashes,
+      "error". HIGH: hardware faults, thermal/fan, "break" (console break, first step of password recovery).
+      No finding: power-on, Reload Command, Unknown reason (IOL always), Stack Merge/election, resets, LocalSoft.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.

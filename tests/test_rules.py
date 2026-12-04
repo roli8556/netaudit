@@ -12,6 +12,7 @@ from netaudit.rules import (
     check_config_register,
     check_known_vulnerabilities,
     check_password_recovery,
+    check_reload_reason,
     check_software_age,
     check_uptime,
     run_rules,
@@ -228,6 +229,68 @@ def test_run_rules_runs_the_password_recovery_rule() -> None:
     output = "The password-recovery mechanism is enabled.\n"
     findings = run_rules("192.0.2.11", {"show version": output}, None, NOW)
     assert [finding.rule for finding in findings] == ["password-recovery"]
+
+
+@pytest.mark.parametrize(
+    "reason, severity",
+    [
+        ("Power failure", Severity.LOW),
+        ("Stack Merge due to Incompatibility", Severity.LOW),
+        ("Critical software exception", Severity.MEDIUM),
+        ("bus error at PC 0x1234ABCD", Severity.MEDIUM),  # "error" alone: a software crash
+        ("abort at PC 0x1234ABCD", Severity.MEDIUM),
+        ("SIGSEGV", Severity.MEDIUM),
+        ("WATCHDOG TIMEOUT", Severity.MEDIUM),  # any case
+        ("Fan failure", Severity.HIGH),
+        ("ECC uncorrectable error", Severity.HIGH),
+    ],
+)
+def test_an_unplanned_reload_is_a_finding_by_its_reason(reason: str, severity: Severity) -> None:
+    """A reason with a word from RELOAD_REASON_WORDS gives one finding of that level, naming the reason."""
+    facts = ParseShowVersion(f"Last reload reason: {reason}\n")
+    findings = check_reload_reason("192.0.2.11", facts)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.rule == "reload-reason"
+    assert finding.host_ip == "192.0.2.11"
+    assert finding.severity is severity
+    assert reason in finding.problem
+    assert "show environment" in finding.fix
+    assert finding.origin_command == "show version"
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Hardware Error",  # "error" is MEDIUM, "hardware error" HIGH
+        "break/abort has occurred",  # "abort" is MEDIUM, "break" HIGH: someone sent a break on the console
+    ],
+)
+def test_a_reason_matching_two_levels_gets_the_highest(reason: str) -> None:
+    """The levels are checked LOW to MEDIUM to HIGH, and the last match decides."""
+    facts = ParseShowVersion(f"Last reload reason: {reason}\n")
+    assert check_reload_reason("192.0.2.11", facts)[0].severity is Severity.HIGH
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Last reload reason: Reload Command\n",
+        "Last reload reason: power-on\n",
+        "Last reload reason: Unknown reason\n",  # IOL always says this
+        "",  # no line: None
+    ],
+)
+def test_a_planned_or_unknown_reload_is_no_finding(line: str) -> None:
+    """Normal reasons, "Unknown reason" and no reason at all give nothing."""
+    assert check_reload_reason("192.0.2.11", ParseShowVersion(line)) == []
+
+
+def test_run_rules_runs_the_reload_reason_rule() -> None:
+    """run_rules includes the reload reason rule for show version."""
+    output = "Last reload reason: Critical software exception\n"
+    findings = run_rules("192.0.2.11", {"show version": output}, None, NOW)
+    assert [finding.rule for finding in findings] == ["reload-reason"]
 
 
 def version_facts(version: str) -> ParseShowVersion:

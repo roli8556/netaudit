@@ -27,6 +27,44 @@ SEVERITY_FROM_CISCO = {
     "LOW": Severity.LOW,
 }
 
+# Parts of "Last reload reason" (compared in lower case) that mean the reload was not on purpose,
+# by severity. Listed from LOW to HIGH: check_reload_reason goes through them in this order, so a reason
+# that matches more than one level ends at the highest (e.g. "Hardware Error" matches "error" and "hardware error").
+RELOAD_REASON_WORDS = {
+    # Outside the device, or a failover that worked: worth knowing, rarely urgent
+    Severity.LOW: ("power failure", "power loss", "heartbeat", "incompatib"),
+    # Software crash: a bug, or a denial-of-service attack (many Cisco advisories are crash bugs)
+    Severity.MEDIUM: (
+        "crash",
+        "exception",
+        "panic",
+        "watchdog",
+        "abort",
+        "sigsegv",
+        "sigabrt",
+        "critical process",
+        "cpu hog",
+        "core file",
+        "memory allocation",
+        "spurious memory",
+        "illegal instruction",
+        "error",
+        "unit failure",
+    ),
+    # Failing hardware (it will happen again), and a break on the console (first step of password recovery)
+    Severity.HIGH: (
+        "hardware error",
+        "catastrophic",
+        "parity",
+        "ecc",
+        "asic",
+        "thermal",
+        "over-temperature",
+        "fan failure",
+        "break",
+    ),
+}
+
 
 def check_config_register(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
     """Config register 0x2142 means the device ignores its startup config at boot (password recovery mode).
@@ -146,6 +184,40 @@ def check_password_recovery(host_ip: str, facts: ParseShowVersion) -> list[Findi
     ]
 
 
+def check_reload_reason(host_ip: str, facts: ParseShowVersion) -> list[Finding]:
+    """A reload that was not on purpose: a crash, failing hardware, a power or cooling problem, a failed stack
+    member, or a break on the console.
+
+    Takes output from show version command. The severity is the highest level in RELOAD_REASON_WORDS with a
+    word that is part of the reason (any case). Normal reasons ("Reload Command", "power-on"), "Unknown reason"
+    and an unknown reason (None: the line isn't printed) give no finding."""
+    if facts.last_reload_reason is None:
+        return []
+    reason = facts.last_reload_reason.lower()
+    severity = None
+    for level in RELOAD_REASON_WORDS:  # a dict keeps the order it was written in: LOW, MEDIUM, HIGH
+        for word in RELOAD_REASON_WORDS[level]:
+            if word in reason:  # in on two strings: is word a part of reason
+                severity = level  # a later (higher) level overwrites an earlier one
+    if severity is None:
+        return []
+    return [
+        Finding(
+            rule="reload-reason",
+            host_ip=host_ip,
+            severity=severity,
+            problem=f'The device\'s last reload was not on purpose: "{facts.last_reload_reason}". It can be a '
+            "software bug, a hardware fault, a power or cooling problem, a failed stack member, or a "
+            "denial-of-service attack.",
+            fix="Look for a crashinfo file (dir crashinfo: or dir flash:) and check the log from before the reload. "
+            "Check power, fans and temperature with show environment. A software crash: compare the reason with "
+            "Cisco's advisories and bug search for this IOS version. A break on the console: find out who had "
+            "console access, it is the first step of password recovery.",
+            origin_command="show version",
+        )
+    ]
+
+
 def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisories: list[Advisory]) -> list[Finding]:
     """One finding for every Cisco advisory that lists the device's exact IOS version.
 
@@ -219,6 +291,7 @@ def run_rules(
         findings.extend(check_uptime(host_ip, facts))
         findings.extend(check_software_age(host_ip, facts, now))
         findings.extend(check_password_recovery(host_ip, facts))
+        findings.extend(check_reload_reason(host_ip, facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, facts, advisories))
     return findings
