@@ -437,6 +437,38 @@ def test_check_scan_of_an_unsaved_scan_names_its_type(created: Project, no_advis
     assert created.log.entries[-1].message == "Checked a Scan: no findings"
 
 
+def test_check_scan_one_host_checks_and_logs_only_that_host(created: Project, no_advisory_data: None) -> None:
+    """With host_ip, only that host gets findings, and the log line names it."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.12": {"show version": "Configuration register is 0x2142"},
+        }
+    )
+    path = created.add_scan(scan)
+    created.check_scan(scan, "192.0.2.11")
+    assert [finding.host_ip for finding in scan.findings] == ["192.0.2.11"]
+    assert created.log.entries[-1].message == f"Checked {path.name} for 192.0.2.11: 1 finding: 1 HIGH"
+
+
+def test_check_scan_of_a_host_not_in_the_scan_is_refused(created: Project, no_advisory_data: None) -> None:
+    """An IP the scan has no data for is a ValueError, not "no findings": nothing is checked or logged."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    created.check_scan(scan)  # findings from an earlier check stay as they were
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError, match="The scan has no data for 192.0.2.99"):
+        created.check_scan(scan, "192.0.2.99")
+    assert len(scan.findings) == 1
+    assert len(created.log.entries) == entries_before
+
+
+def test_check_scan_of_a_host_that_only_failed_to_connect(created: Project, no_advisory_data: None) -> None:
+    """A host in errors is in the scan: it is checked (nothing to find) and logged, not refused."""
+    scan = StaticScan(errors={"192.0.2.12": "Timed out"})
+    created.check_scan(scan, "192.0.2.12")
+    assert created.log.entries[-1].message == "Checked a StaticScan for 192.0.2.12: no findings"
+
+
 def test_check_scan_that_fails_logs_nothing(created: Project, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A damaged index.json makes check() raise ValueError: the error goes up and no CHECK line is written."""
     folder = tmp_path / "advisories"

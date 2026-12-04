@@ -367,6 +367,25 @@ def test_check_finds_the_problems_in_every_hosts_output() -> None:
     assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [("192.0.2.11", "config-register")]
 
 
+def test_check_one_host_checks_only_that_host() -> None:
+    """With host_ip, only that host's output is checked, though the other host has the same problem."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.12": {"show version": "Configuration register is 0x2142"},
+        }
+    )
+    scan.check("192.0.2.11")
+    assert [finding.host_ip for finding in scan.findings] == ["192.0.2.11"]
+
+
+def test_base_scan_check_one_host_finds_nothing() -> None:
+    """A base Scan has no data for any host, with or without host_ip."""
+    scan = Scan(errors={"192.0.2.11": "Timed out"})
+    scan.check("192.0.2.11")
+    assert scan.findings == []
+
+
 def test_check_skips_a_failed_command() -> None:
     """COMMAND_FAILED text is ours, not the device's: it is never parsed."""
     scan = StaticScan(outputs={"192.0.2.11": {"show version": f"{COMMAND_FAILED}Configuration register is 0x2142"}})

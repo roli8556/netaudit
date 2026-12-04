@@ -60,10 +60,11 @@ class Scan:
 
         Subclasses override this. A failed command raises CommandFailed, which stops the rest for this host."""
 
-    def check(self) -> None:
-        """Work out the findings from the scan's data. A base Scan holds no data, so it finds nothing.
+    def check(self, host_ip: str | None = None) -> None:
+        """Work out the findings from the scan's data, for host_ip only or (None) every host.
 
-        Subclasses with data override this. Each one replaces self.findings, so checking twice doesn't double them."""
+        A base Scan holds no data, so it finds nothing. Subclasses with data override this. Each one replaces
+        self.findings, so checking twice doesn't double them."""
         self.findings = []
 
     def findings_summary(self) -> str:
@@ -110,8 +111,8 @@ class StaticScan(Scan):
         )
         return f"StaticScan: {hosts} hosts, {len(self.errors)} could not connect, {failed_commands} commands failed"
 
-    def check(self) -> None:
-        """Run every rule on every host's collected output. Replaces self.findings.
+    def check(self, host_ip: str | None = None) -> None:
+        """Run every rule on the collected output of host_ip, or (None) of every host. Replaces self.findings.
 
         The advisory index is loaded once here, for all hosts. Without one (never downloaded), known
         vulnerabilities aren't checked. Nothing collected means nothing to check: findings stays empty.
@@ -120,6 +121,8 @@ class StaticScan(Scan):
         advisories = load_index(ADVISORIES_FOLDER)  # None = no advisory data yet
         now = datetime.now()  # one time for all hosts, so they are judged alike
         for ip, host_outputs in self.outputs.items():
+            if host_ip is not None and ip != host_ip:
+                continue  # only the host asked for
             # A failed command's output is our COMMAND_FAILED text, not the device's: nothing to check there
             usable = {
                 command: output for command, output in host_outputs.items() if not output.startswith(COMMAND_FAILED)

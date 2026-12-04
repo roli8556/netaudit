@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 790 passed.
+  Expected: 795 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -264,7 +264,8 @@ Update this section in the commit of every step.
       "not in the project".
       [x] F5d1+2: show_hosts(ips), choose_host(ips) -> str | None (q). Show hosts and remove host pass the
       project's IPs. [x] F5d3: Scan.get_host_ips() -> set (base: errors, StaticScan: outputs | errors), summary() uses it.
-      [ ] F5d4: check(host_ip=None), check_scan(scan, host_ip=None), log "... for <ip>".
+      [x] F5d4: check(host_ip=None), check_scan(scan, host_ip=None), log "... for <ip>". check_scan refuses
+      (ValueError) an IP not in scan.get_host_ips(): "no findings" for it would look like a clean host.
       [ ] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]", o -> choose_host(sorted(scan.get_host_ips())).
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too

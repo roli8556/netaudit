@@ -288,16 +288,23 @@ class Project:
         self.log.write(LogEntry(f"{scan.summary()}, saved as {path.name}", LogCategory.SCAN), self.enc_handler)
         return path
 
-    def check_scan(self, scan: Scan) -> None:
-        """Work out the scan's findings (scan.check) and log how many there are, per severity.
+    def check_scan(self, scan: Scan, host_ip: str | None = None) -> None:
+        """Work out the scan's findings (scan.check) for host_ip, or (None) every host, and log how many there are,
+        per severity.
 
         Any kind of scan, new or loaded. A scan that was never written has no file name, so the log names its type.
-        Raises OSError or ValueError from check() if index.json can't be read; then nothing is logged."""
-        scan.check()
+        Raises ValueError if host_ip isn't in the scan, and OSError or ValueError from check() if index.json can't
+        be read; then nothing is logged."""
+        # Without this, an IP the scan doesn't cover would be logged as "no findings", as if that host were clean
+        if host_ip is not None and host_ip not in scan.get_host_ips():
+            raise ValueError(f"The scan has no data for {host_ip}")
+        scan.check(host_ip)
         if scan.path is None:
             name = f"a {type(scan).__name__}"
         else:
             name = scan.path.name
+        if host_ip is not None:
+            name = f"{name} for {host_ip}"
         self.log.write(LogEntry(f"Checked {name}: {scan.findings_summary()}", LogCategory.CHECK), self.enc_handler)
 
     @classmethod
