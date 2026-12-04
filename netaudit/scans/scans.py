@@ -53,7 +53,7 @@ class Scan:
         """The IPs of every host this scan tried, whether it got data from them or not.
 
         A base Scan only knows the hosts it couldn't connect to. Subclasses add the hosts they hold data for."""
-        return set(self.errors)  # set() of a dict gives its keys
+        return set(self.errors.keys())  # keys() alone is a view of the dict, set() makes it a set like the subclasses
 
     def collect(self, connection: Connection) -> None:
         """Collect this scan's data from the open connection's host. A base Scan collects nothing.
@@ -98,7 +98,7 @@ class StaticScan(Scan):
 
     def get_host_ips(self) -> set[str]:
         """Every host with outputs or an error, once each."""
-        return set(self.outputs) | set(self.errors)  # | is union: every IP in either set, once
+        return self.outputs.keys() | self.errors.keys()  # | on key views is a union and gives a set: each IP once
 
     def summary(self) -> str:
         """The scan type, how many hosts it covered, and how many connections and commands failed."""
