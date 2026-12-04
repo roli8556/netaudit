@@ -263,9 +263,9 @@ Update this section in the commit of every step.
       project since). An IP of a project host shows its full row (Connected too), any other "-" and
       "not in the project".
       [x] F5d1+2: show_hosts(ips), choose_host(ips) -> str | None (q). Show hosts and remove host pass the
-      project's IPs. [x] F5d3: Scan.host_ips() -> set (base: errors, StaticScan: outputs | errors), summary() uses it.
+      project's IPs. [x] F5d3: Scan.get_host_ips() -> set (base: errors, StaticScan: outputs | errors), summary() uses it.
       [ ] F5d4: check(host_ip=None), check_scan(scan, host_ip=None), log "... for <ip>".
-      [ ] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]", o -> choose_host(sorted(scan.host_ips())).
+      [ ] F5d5: run_check_scan_menu asks "Check all hosts or one? [A/o]", o -> choose_host(sorted(scan.get_host_ips())).
   [x] F6: check_software_age(host_ip, facts, now): days since "Compiled ..."; > 1 year LOW, > 2 MEDIUM,
       > 3 HIGH (decided by me). Unknown or future date: no finding. now is a parameter of run_rules too
       (StaticScan.check passes datetime.now() once for all hosts), so tests use a fixed NOW and don't
