@@ -100,8 +100,8 @@ Update this section in the commit of every step.
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
-     Next: show running-config (R below). R1 done: collected in StaticScan. Now R2: a sanitized sample
-     from SW1 in tests/samples/ (I get it from the lab), then R3 the parser, R4 the first config rule.
+     Next: show running-config (R below). R1 and R2 done. Now R3 the parser, then R4 the first config rule.
+     parsers.py has an UNSANITIZED SW1 config commented out at the bottom: never commit it, delete it first.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
@@ -289,7 +289,9 @@ Update this section in the commit of every step.
   [x] R1: "show running-config" in READ_COMMANDS, StaticScan.collect_running_config (no command tuple constant,
       decided by me), run by collect after device info. Netmiko doesn't run enable: below privilege 15 the
       config can be partial, so rules must not report "passed" from it until the privilege level is checked.
-  [ ] R2: a sanitized sample from SW1 (no secrets, hashes, usernames or real hostnames: public repo).
+  [x] R2: tests/samples/show_running_config_iol_l2.txt, sanitized (hostname Switch, example.com, 192.0.2.x,
+      username auditor, hash and certificate hex removed, trustpoint 1234567). Trailing spaces kept as the
+      device prints them. netaudit's user is privilege 15 in the lab, so it is the full config.
   [ ] R3: ParseShowRunningConfig. [ ] R4: the first config rule (BPDU guard on access ports).
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
