@@ -92,6 +92,35 @@ Update this section in the commit of every step.
   Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
+  0. NEXT SESSION, START HERE (planned and decided by me 2026-12-05): parsers first, rules after.
+     Many parser classes now, then many rules that use them. The rule steps below (R4b, R5d) wait until then.
+     a) I paste the output of all these from SW1 at once (after `terminal length 0`): show interfaces
+        switchport, show cdp neighbors detail, show interfaces status, show vlan brief, show interfaces trunk,
+        show spanning-tree, show vtp status, show port-security, show interfaces, show etherchannel summary,
+        show ip interface brief, show ip ssh, show inventory, show privilege, show lldp neighbors detail.
+        A command IOL doesn't support (% Invalid input): parser from Cisco's documented format, marked in
+        CLAUDE.md as "not verified on a device".
+     b) Three changes first, each its own step (all decided by me):
+        A. Topics, as already decided for StaticScan: one tuple + one collect_<topic> method per topic.
+           Device info (show version, show inventory, show privilege), interfaces (switchport, status, trunk,
+           show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (vlan brief,
+           spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
+           snooping and arp inspection). First step: move show interfaces switchport out of
+           DEVICE_INFO_COMMANDS into the interfaces topic.
+        B. run_rules: one `if "<command>" in outputs:` block per command, its parser and its rules inside.
+           Never outputs.get(command, ""): a command not collected (or failed) would give empty facts, and
+           the rules would find nothing, so the host would look clean. Move the running-config (BPDU) and
+           switchport parsing out from under `if "show version"`.
+        C. test_project.py test_run_scan_collects_from_every_host_and_saves_it builds its expected outputs
+           from the command tuples, so a new command doesn't mean editing it.
+     c) Then one parser per step, in this order: CDP neighbors detail, interfaces status, vlan brief,
+        interfaces trunk, spanning-tree, vtp status, port-security, show interfaces, etherchannel summary,
+        ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail. Each step: sanitized sample in
+        tests/samples/ (no serials, MACs, real names or lab IPs), ParseShow<Command> parsing in __init__ (Claude
+        writes the regex), tests, the command in READ_COMMANDS and its topic tuple, and an `if` block in
+        run_rules that creates the facts object. One commit each.
+        Planned for CDP: neighbors = list of CdpNeighbor (a dataclass: device_id, ip_address, platform,
+        capabilities, local_interface, remote_interface, native_vlan, duplex, software), None if not found.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -314,7 +343,9 @@ Update this section in the commit of every step.
   [x] R5a: "show interfaces switchport" in READ_COMMANDS (not collected yet), ParseShowInterfacesSwitchport:
       ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
       are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
-  [ ] R5b: a sanitized real sample from SW1, tested. [ ] R5c: collected in StaticScan. [ ] R5d: check_dtp.
+  [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, for now in
+      DEVICE_INFO_COMMANDS (moves to the interfaces topic next session); run_rules creates the facts
+      (not used yet). [ ] R5d: check_dtp.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.

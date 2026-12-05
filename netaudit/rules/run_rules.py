@@ -4,7 +4,7 @@ from datetime import datetime
 
 from netaudit.advisories import Advisory
 from netaudit.findings import Finding
-from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion
+from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion, ParseShowInterfacesSwitchport
 from netaudit.rules.rules_show_version import (
     check_config_register,
     check_known_vulnerabilities,
@@ -30,6 +30,8 @@ def run_rules(
     if "show version" in outputs: # All rules that need show version.
         show_version_facts = ParseShowVersion(outputs["show version"])
         running_config_facts = ParseShowRunningConfig(outputs.get("show running-config", ""))
+        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs.get("show interfaces switchport", ""))
+        
         findings.extend(check_config_register(host_ip, show_version_facts))
         findings.extend(check_uptime(host_ip, show_version_facts))
         findings.extend(check_software_age(host_ip, show_version_facts, now))

@@ -1020,10 +1020,12 @@ def test_run_scan_collects_from_every_host_and_saves_it(
     assert scan.outputs == {
         "192.0.2.11": {
             "show version": "output of show version on 192.0.2.11",
+            "show interfaces switchport": "output of show interfaces switchport on 192.0.2.11",
             "show running-config": "output of show running-config on 192.0.2.11",
         },
         "192.0.2.12": {
             "show version": "output of show version on 192.0.2.12",
+            "show interfaces switchport": "output of show interfaces switchport on 192.0.2.12",
             "show running-config": "output of show running-config on 192.0.2.12",
         },
     }

@@ -84,7 +84,7 @@ class Scan:
 
 
 # Commands each topic method collects. Every one must also be in READ_COMMANDS, or run() refuses it.
-DEVICE_INFO_COMMANDS = ("show version",)
+DEVICE_INFO_COMMANDS = ("show version", "show interfaces switchport")
 
 
 @dataclass(kw_only=True)
