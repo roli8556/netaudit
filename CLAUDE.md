@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 837 passed.
+  Expected: 839 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -105,8 +105,8 @@ Update this section in the commit of every step.
            Device info (show version, show inventory, show privilege), interfaces (switchport, status, trunk,
            show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (vlan brief,
            spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
-           snooping and arp inspection). First step: move show interfaces switchport out of
-           DEVICE_INFO_COMMANDS into the interfaces topic.
+           snooping and arp inspection). [x] First step done: INTERFACES_COMMANDS and collect_interfaces
+           (show interfaces switchport). The other topics get their tuple with their first command.
         B. run_rules: one `if "<command>" in outputs:` block per command, its parser and its rules inside.
            Never outputs.get(command, ""): a command not collected (or failed) would give empty facts, and
            the rules would find nothing, so the host would look clean. Move the running-config (BPDU) and
@@ -343,8 +343,8 @@ Update this section in the commit of every step.
   [x] R5a: "show interfaces switchport" in READ_COMMANDS (not collected yet), ParseShowInterfacesSwitchport:
       ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
       are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
-  [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, for now in
-      DEVICE_INFO_COMMANDS (moves to the interfaces topic next session); run_rules creates the facts
+  [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, in
+      INTERFACES_COMMANDS (collect_interfaces); run_rules creates the facts
       (not used yet). [ ] R5d: check_dtp.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
