@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 831 passed.
+  Expected: 837 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -100,7 +100,8 @@ Update this section in the commit of every step.
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
-     Next: show running-config (R below). R1, R2, R3 and R4a done. Next: the next config rule (to talk about),
+     Next: show running-config (R below). R1, R2, R3 and R4a done. Then R5 (DTP, from show interfaces
+     switchport): R5a done, needs a real sample from SW1. Still open:
      R4b the global portfast bpduguard default.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
@@ -307,6 +308,13 @@ Update this section in the commit of every step.
       the live DTP trunk, looks like the unused Et0/3), and VLANs are only in the running-config in VTP
       transparent/off mode. Needs show interfaces status (connected/notconnect) and show vlan brief, each
       with a sample and a parser (ParseShowVlanBrief). A parking VLAN could be a project setting, not guessed names.
+- [ ] R5: DTP rule from show interfaces switchport (decided by me: the running-config doesn't print the default
+  mode, and on routers or SVIs "no mode line" doesn't mean dynamic). dynamic auto/desirable = MEDIUM
+  (switch spoofing). Trunk with negotiation on: LOW or nothing, not decided yet.
+  [x] R5a: "show interfaces switchport" in READ_COMMANDS (not collected yet), ParseShowInterfacesSwitchport:
+      ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
+      are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
+  [ ] R5b: a sanitized real sample from SW1, tested. [ ] R5c: collected in StaticScan. [ ] R5d: check_dtp.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -379,6 +387,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
+  ParseShowInterfacesSwitchport, every switch port's "Key: Value" fields.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

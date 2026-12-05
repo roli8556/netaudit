@@ -10,7 +10,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout, WriteException
 
 from netaudit import connection as connection_module
-from netaudit.connection import CommandFailed, ConnectFailed, Connection, HostKeyPolicy, NetauditSSH
+from netaudit.connection import (
+    READ_COMMANDS,
+    CommandFailed,
+    ConnectFailed,
+    Connection,
+    HostKeyPolicy,
+    NetauditSSH,
+)
 from netaudit.host import Host
 
 
@@ -390,3 +397,8 @@ def test_an_error_that_isnt_from_connecting_is_not_turned_into_connect_failed(mo
     with pytest.raises(TypeError):
         with Connection(Host("192.0.2.11", "auditor", "fake-login"), 22, 10, False, None):
             pass
+
+
+def test_show_interfaces_switchport_is_a_read_command() -> None:
+    """It only shows each port's switchport settings and state, so it may always be sent."""
+    assert "show interfaces switchport" in READ_COMMANDS

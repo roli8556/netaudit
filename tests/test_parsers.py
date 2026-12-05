@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion
+from netaudit.parsers import ParseShowInterfacesSwitchport, ParseShowRunningConfig, ParseShowVersion
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -158,3 +158,60 @@ def test_empty_running_config_output() -> None:
     """Nothing at all: no sections, and no error."""
     config = ParseShowRunningConfig("")
     assert config.sections == {}
+
+
+def test_empty_interfaces_switchport_output() -> None:
+    """A device without switch ports (a router) prints nothing: no ports, no error."""
+    assert ParseShowInterfacesSwitchport("").ports == {}
+
+
+# Two ports in the form IOS prints them (shortened): an access port and a trunk formed through DTP.
+SWITCHPORT_OUTPUT = (
+    "Name: Et0/0\n"
+    "Switchport: Enabled\n"
+    "Administrative Mode: static access\n"
+    "Operational Mode: static access\n"
+    "Negotiation of Trunking: Off\n"
+    "Access Mode VLAN: 99 (VLAN0099)\n"
+    "\n"
+    "Name: Et0/1\n"
+    "Switchport: Enabled\n"
+    "Administrative Mode: dynamic desirable\n"
+    "Operational Mode: trunk\n"
+    "Negotiation of Trunking: On\n"
+    "Trunking VLANs Enabled: ALL\n"
+)
+
+
+def test_interfaces_switchport_reads_each_port_and_its_fields() -> None:
+    """Every "Name:" line starts a port; the "Key: Value" lines after it are its fields."""
+    ports = ParseShowInterfacesSwitchport(SWITCHPORT_OUTPUT).ports
+    assert list(ports) == ["Et0/0", "Et0/1"]
+    assert ports["Et0/0"]["Administrative Mode"] == "static access"
+    assert ports["Et0/0"]["Access Mode VLAN"] == "99 (VLAN0099)"
+    assert ports["Et0/1"] == {
+        "Switchport": "Enabled",
+        "Administrative Mode": "dynamic desirable",
+        "Operational Mode": "trunk",
+        "Negotiation of Trunking": "On",
+        "Trunking VLANs Enabled": "ALL",
+    }
+
+
+def test_interfaces_switchport_with_windows_line_endings() -> None:
+    """splitlines also splits on \\r\\n, so no value ends in \\r."""
+    ports = ParseShowInterfacesSwitchport(SWITCHPORT_OUTPUT.replace("\n", "\r\n")).ports
+    assert ports["Et0/1"]["Administrative Mode"] == "dynamic desirable"
+
+
+def test_interfaces_switchport_skips_lines_without_a_key() -> None:
+    """The rest of a long VLAN list has no ": ", so it is skipped; the value keeps only its first line."""
+    output = "Name: Gi1/0/1\nTrunking VLANs Enabled: 1-10,20,30,\n     40-50\nProtected: false\n"
+    assert ParseShowInterfacesSwitchport(output).ports == {
+        "Gi1/0/1": {"Trunking VLANs Enabled": "1-10,20,30,", "Protected": "false"}
+    }
+
+
+def test_interfaces_switchport_ignores_fields_before_the_first_port() -> None:
+    """A "Key: Value" line with no "Name:" line before it belongs to no port, so it is left out."""
+    assert ParseShowInterfacesSwitchport("Switchport: Enabled\n").ports == {}

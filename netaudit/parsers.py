@@ -107,3 +107,29 @@ class ParseShowRunningConfig:
             else:
                 current_section = line.strip()  # new section header
                 self.sections[current_section] = []  # initialize the list for this section
+
+
+class ParseShowInterfacesSwitchport:
+    """The facts from 'show interfaces switchport': for every switch port, the "Key: Value" lines under its
+    "Name:" line, e.g. its administrative mode, even when that is the default and not in the running-config.
+
+    A router or a device without switch ports prints nothing for it, so ports is then {}. Lines without
+    ": " are skipped: a long VLAN list continues on the next line, so such a value can be cut short."""
+
+    def __init__(self, output: str) -> None:
+        """Read every port block from the raw output of 'show interfaces switchport'. Never raises.
+
+        ports maps each port name to its fields, keys and values as the device prints them, e.g.
+        {"Et0/1": {"Switchport": "Enabled", "Administrative Mode": "dynamic desirable", ...}}."""
+        self.ports: dict[str, dict[str, str]] = {}  # port name -> field name -> value
+        current_port: str | None = None  # the port the next "Key: Value" line belongs to
+        for line in output.splitlines():
+            # "Administrative Mode: dynamic desirable" -> "Administrative Mode", ": ", "dynamic desirable"
+            key, separator, value = line.strip().partition(": ")
+            if separator == "":  # no ": " in the line: empty lines, the rest of a long VLAN list
+                continue
+            if key == "Name":  # "Name: Et0/1" starts the next port
+                current_port = value
+                self.ports[current_port] = {}
+            elif current_port is not None:  # a field of the current port
+                self.ports[current_port][key] = value
