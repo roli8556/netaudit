@@ -4,7 +4,7 @@ from datetime import datetime
 
 from netaudit.advisories import Advisory
 from netaudit.findings import Finding
-from netaudit.parsers import ParseShowVersion
+from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion
 from netaudit.rules.rules_show_version import (
     check_config_register,
     check_known_vulnerabilities,
@@ -12,6 +12,9 @@ from netaudit.rules.rules_show_version import (
     check_reload_reason,
     check_software_age,
     check_uptime,
+)
+from netaudit.rules.rules_running_config import (
+    check_bpdu_guard_enabled
 )
 
 def run_rules(
@@ -26,11 +29,13 @@ def run_rules(
     findings = []
     if "show version" in outputs: # All rules that need show version.
         show_version_facts = ParseShowVersion(outputs["show version"])
+        running_config_facts = ParseShowRunningConfig(outputs.get("show running-config", ""))
         findings.extend(check_config_register(host_ip, show_version_facts))
         findings.extend(check_uptime(host_ip, show_version_facts))
         findings.extend(check_software_age(host_ip, show_version_facts, now))
         findings.extend(check_password_recovery(host_ip, show_version_facts))
         findings.extend(check_reload_reason(host_ip, show_version_facts))
+        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, show_version_facts, advisories))
     return findings

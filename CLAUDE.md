@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 823 passed.
+  Expected: 831 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -100,7 +100,8 @@ Update this section in the commit of every step.
      Ideas not built (declined for now by me): rebuild offer when only index.json is missing, catching a failed
      download in advisory_menu, counting bad lines and skipped files. Faster downloads: not needed (one-time).
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
-     Next: show running-config (R below). R1, R2 and R3 done. Now R4: the first config rules.
+     Next: show running-config (R below). R1, R2, R3 and R4a done. Next: the next config rule (to talk about),
+     R4b the global portfast bpduguard default.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
@@ -298,6 +299,14 @@ Update this section in the commit of every step.
   [ ] R4: the first config rules.
       [x] R4a1: rules.py moved into the package netaudit/rules/ (rules_show_version.py, run_rules.py), tests
       split the same way (test_rules_show_version.py, test_run_rules.py).
+      [x] R4a2 (written by me): check_bpdu_guard_enabled in rules_running_config.py: an interface with
+      "switchport mode access" and without "spanning-tree bpduguard enable" (exact lines, `in` on the list)
+      is one MEDIUM finding per port. Trunks and ports without a mode line (DTP) are left out. Wired into
+      run_rules by me (for now under `if "show version" in outputs`, with outputs.get(..., "")).
+      Unused ports rule dropped for now (decided by me): the config can't say whether a port is in use (Et0/1,
+      the live DTP trunk, looks like the unused Et0/3), and VLANs are only in the running-config in VTP
+      transparent/off mode. Needs show interfaces status (connected/notconnect) and show vlan brief, each
+      with a sample and a parser (ParseShowVlanBrief). A parking VLAN could be a project setting, not guessed names.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -365,7 +374,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
-  `rules_show_version.py` (the rules on show version), `run_rules.py` (run_rules: parses the outputs and runs
+  `rules_show_version.py` (the rules on show version), `rules_running_config.py` (the rules on the
+  running-config), `run_rules.py` (run_rules: parses the outputs and runs
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
@@ -494,8 +504,8 @@ Order: A, C, D (structure), then B (encryption), then E.
 
 ### Not decided yet
 - A `complete` flag on ParseShowRunningConfig (True if the "end" line is there), so a rule that reports a
-  missing line can tell "not configured" from cut-off output. Decide in R4 (first rule: BPDU guard, MEDIUM
-  suggested, the global "portfast bpduguard default" as R4b).
+  missing line can tell "not configured" from cut-off output. Not added in R4a: a cut-off config can only
+  cause a false positive, and a miss is worse. Add it when a rule needs to report "passed".
 - Whether one damaged scan should stop the whole project from loading, as it does now.
 - Whether device names may show in file names under `configs/` once files are encrypted (Milestone 3).
 - Deleting projects: in the project.py docstring, not planned yet.

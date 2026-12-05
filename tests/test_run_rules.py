@@ -81,3 +81,9 @@ def test_run_rules_without_advisory_data_skips_the_vulnerability_rule() -> None:
     output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
     assert run_rules("192.0.2.11", {"show version": output}, None, NOW) == []
 
+
+def test_run_rules_runs_the_bpdu_guard_rule_on_the_running_config() -> None:
+    """An access port without BPDU guard in the running-config is found (for now only with show version too)."""
+    outputs = {"show version": "", "show running-config": "interface Ethernet0/2\n switchport mode access\n"}
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert [finding.rule for finding in findings] == ["bpdu-guard"]
