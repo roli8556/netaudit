@@ -22,7 +22,14 @@ from netaudit.enc_handler import EncHandler
 from netaudit.host import Host
 from netaudit.log import LogCategory, LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import COMMAND_FAILED, SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import (
+    COMMAND_FAILED,
+    DEVICE_INFO_COMMANDS,
+    INTERFACES_COMMANDS,
+    SCAN_TYPES,
+    Scan,
+    StaticScan,
+)
 
 
 # Every test in this file creates projects with tiny Argon2 settings (see conftest.py).
@@ -1017,18 +1024,15 @@ def test_run_scan_collects_from_every_host_and_saves_it(
     created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}
     scan = StaticScan()
     created.run_scan(scan)
-    assert scan.outputs == {
-        "192.0.2.11": {
-            "show version": "output of show version on 192.0.2.11",
-            "show interfaces switchport": "output of show interfaces switchport on 192.0.2.11",
-            "show running-config": "output of show running-config on 192.0.2.11",
-        },
-        "192.0.2.12": {
-            "show version": "output of show version on 192.0.2.12",
-            "show interfaces switchport": "output of show interfaces switchport on 192.0.2.12",
-            "show running-config": "output of show running-config on 192.0.2.12",
-        },
-    }
+    # Built from the topic tuples, so a new command in a tuple doesn't mean editing this test.
+    # A new topic tuple does: add it here.
+    all_commands = DEVICE_INFO_COMMANDS + INTERFACES_COMMANDS + ("show running-config",)
+    expected = {}
+    for ip in ("192.0.2.11", "192.0.2.12"):
+        expected[ip] = {}
+        for command in all_commands:
+            expected[ip][command] = f"output of {command} on {ip}"
+    assert scan.outputs == expected
     assert scan.errors == {}
     assert created.scans == [scan]
     assert scan.path is not None and scan.path.is_file()

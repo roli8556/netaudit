@@ -111,8 +111,8 @@ Update this section in the commit of every step.
            Never outputs.get(command, ""): a command not collected (or failed) would give empty facts, and
            the rules would find nothing, so the host would look clean. Move the running-config (BPDU) and
            switchport parsing out from under `if "show version"`.
-        C. test_project.py test_run_scan_collects_from_every_host_and_saves_it builds its expected outputs
-           from the command tuples, so a new command doesn't mean editing it.
+        [x] C. test_project.py test_run_scan_collects_from_every_host_and_saves_it builds its expected outputs
+           from the command tuples, so a new command doesn't mean editing it (a new topic tuple does).
      c) Then one parser per step, in this order: CDP neighbors detail, interfaces status, vlan brief,
         interfaces trunk, spanning-tree, vtp status, port-security, show interfaces, etherchannel summary,
         ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail. Each step: sanitized sample in
