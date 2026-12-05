@@ -556,6 +556,8 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `repr=False` only protects printing. `asdict()` includes passwords, so never print or log its result.
 
 ### Not decided yet
+- A network-wide view of every host's CdpLinks, to see how the devices are linked to each other and to
+  check both ends of a link (Milestone 8). To be built in the future, when the first link check needs it.
 - A `complete` flag on ParseShowRunningConfig (True if the "end" line is there), so a rule that reports a
   missing line can tell "not configured" from cut-off output. Not added in R4a: a cut-off config can only
   cause a false positive, and a miss is worse. Add it when a rule needs to report "passed".
