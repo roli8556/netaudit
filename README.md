@@ -99,7 +99,7 @@ a lab nor the internet. Every code file has its own test file.
 | `connection.py` | One SSH session, the read-only command list and the host key policy. |
 | `scans/scans.py` | Scans: collecting the raw output, and running the rules on it. |
 | `parsers.py` | Raw `show` output turned into facts. |
-| `rules.py` | Plain functions from facts to findings. |
+| `rules/` | Plain functions from facts to findings, one file per command they read, and `run_rules`. |
 | `findings.py` | A finding and its severity. |
 | `advisories.py` | Cisco's CSAF advisories: download, read, index and load. |
 | `log.py` | The encrypted project log. |

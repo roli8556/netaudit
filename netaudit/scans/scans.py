@@ -10,7 +10,7 @@ from netaudit.advisories import ADVISORIES_FOLDER, load_index
 from netaudit.connection import CommandFailed, Connection
 from netaudit.enc_handler import EncHandler
 from netaudit.findings import Finding, Severity
-from netaudit.rules import run_rules
+from netaudit.rules.run_rules import run_rules
 
 COMMAND_FAILED = "Netaudit Command failed: "  # prefix for a command's output when it failed
 

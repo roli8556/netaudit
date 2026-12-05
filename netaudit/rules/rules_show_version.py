@@ -1,4 +1,4 @@
-"""Rules: each one takes parsed facts from one host and returns the problems it finds, as a list of Findings.
+"""Rules that read show version: each one takes parsed facts from one host and returns the problems it finds, as a list of Findings.
 
 A rule never connects, parses or prints. An empty list means the rule found nothing."""
 
@@ -272,26 +272,4 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
                 origin_command="show version",
             )
         )
-    return findings
-
-
-def run_rules(
-    host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None, now: datetime
-) -> list[Finding]:
-    """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
-    Runs all the rule check functions
-    outputs maps a command to the device's raw output; failed commands must already be left out.
-    advisories comes from load_index, loaded once by the caller for all hosts. None = no advisory data
-    downloaded yet: then check_known_vulnerabilities doesn't run.
-    now is the time rules compare dates with (StaticScan.check gives datetime.now(), tests a fixed one)."""
-    findings = []
-    if "show version" in outputs: # All rules that need show version.
-        facts = ParseShowVersion(outputs["show version"])
-        findings.extend(check_config_register(host_ip, facts))
-        findings.extend(check_uptime(host_ip, facts))
-        findings.extend(check_software_age(host_ip, facts, now))
-        findings.extend(check_password_recovery(host_ip, facts))
-        findings.extend(check_reload_reason(host_ip, facts))
-        if advisories is not None:
-            findings.extend(check_known_vulnerabilities(host_ip, facts, advisories))
     return findings

@@ -296,6 +296,8 @@ Update this section in the commit of every step.
       [] if none). "!" lines (also indented), empty lines, the two header lines and "end" are skipped.
       Known limit: banner text isn't indented, so it would look like top-level lines.
   [ ] R4: the first config rules.
+      [x] R4a1: rules.py moved into the package netaudit/rules/ (rules_show_version.py, run_rules.py), tests
+      split the same way (test_rules_show_version.py, test_run_rules.py).
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -362,7 +364,9 @@ Order: A, C, D (structure), then B (encryption), then E.
   read_advisory (one Cisco CSAF file -> what netaudit needs from it), build_index, load_index, download_csaf
   (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
-- `netaudit/rules.py`: the rules, plain functions from (host_ip, parsed facts) to list[Finding].
+- `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
+  `rules_show_version.py` (the rules on show version), `run_rules.py` (run_rules: parses the outputs and runs
+  every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).

@@ -1,4 +1,4 @@
-"""Tests for netaudit/rules.py. Facts are built from short pieces of device output, as on a real device."""
+"""Tests for netaudit/rules/rules_show_version.py. Facts are built from short pieces of device output, as on a real device."""
 
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -8,14 +8,13 @@ import pytest
 from netaudit.advisories import Advisory, read_advisory
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowVersion
-from netaudit.rules import (
+from netaudit.rules.rules_show_version import (
     check_config_register,
     check_known_vulnerabilities,
     check_password_recovery,
     check_reload_reason,
     check_software_age,
     check_uptime,
-    run_rules,
 )
 
 SAMPLES = Path(__file__).parent / "samples"
@@ -55,25 +54,6 @@ def test_the_lab_switch_has_no_config_register_finding() -> None:
     """The IOL sample (0x0) is fine."""
     facts = ParseShowVersion((SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8"))
     assert check_config_register("192.0.2.11", facts) == []
-
-
-def test_run_rules_parses_show_version_and_runs_its_rules() -> None:
-    """With show version in the outputs, its rules run and their findings come back."""
-    findings = run_rules("192.0.2.11", {"show version": "Configuration register is 0x2142"}, None, NOW)
-    assert [finding.rule for finding in findings] == ["config-register"]
-    assert findings[0].host_ip == "192.0.2.11"
-
-
-def test_run_rules_without_show_version_finds_nothing() -> None:
-    """A rule only runs when the command it needs was collected."""
-    assert run_rules("192.0.2.11", {}, None, NOW) == []
-
-
-def test_run_rules_on_the_lab_switch_finds_nothing() -> None:
-    """The IOL sample has no problems the rules know about yet, also not in the real IOS XE advisory."""
-    output = (SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8")
-    advisory = read_advisory(SAMPLES / "csaf" / "cisco-sa-iosxe-tls-dos-tvgldezl.json")
-    assert run_rules("192.0.2.11", {"show version": output}, [advisory], NOW) == []
 
 
 def test_config_register_0x2142_at_the_next_reload_is_a_high_finding() -> None:
@@ -136,12 +116,6 @@ def test_unknown_uptime_is_no_finding() -> None:
     assert check_uptime("192.0.2.11", ParseShowVersion("")) == []
 
 
-def test_run_rules_runs_the_uptime_rule_too() -> None:
-    """A long-running device gets an uptime finding from run_rules."""
-    findings = run_rules("192.0.2.11", {"show version": "SW uptime is 3 years, 1 week\n"}, None, NOW)
-    assert [finding.rule for finding in findings] == ["uptime"]
-
-
 def compiled_facts(days_before_now: int) -> ParseShowVersion:
     """Facts from show version lines with a version and an image compiled this many days before NOW."""
     compiled = NOW - timedelta(days=days_before_now)
@@ -195,15 +169,6 @@ def test_the_lab_switch_software_is_not_old() -> None:
     assert check_software_age("192.0.2.11", lab, NOW) == []
 
 
-def test_run_rules_runs_the_software_age_rule_with_its_now() -> None:
-    """run_rules passes its now on: the same output is old at one time and not at another."""
-    output = "Compiled Mon 01-Mar-21 10:00 by prod_rel_team\n"
-    assert [finding.rule for finding in run_rules("192.0.2.11", {"show version": output}, None, NOW)] == [
-        "software-age"
-    ]
-    assert run_rules("192.0.2.11", {"show version": output}, None, datetime(2021, 6, 1)) == []
-
-
 def test_password_recovery_enabled_is_a_medium_finding() -> None:
     """The line says enabled: one MEDIUM finding, and the fix disables it after a backup."""
     facts = ParseShowVersion("The password-recovery mechanism is enabled.\n")
@@ -222,13 +187,6 @@ def test_password_recovery_enabled_is_a_medium_finding() -> None:
 def test_password_recovery_disabled_or_unknown_is_no_finding(line: str) -> None:
     """Disabled (False) or no line at all (None, e.g. IOL): no finding."""
     assert check_password_recovery("192.0.2.11", ParseShowVersion(line)) == []
-
-
-def test_run_rules_runs_the_password_recovery_rule() -> None:
-    """run_rules includes the new rule for show version."""
-    output = "The password-recovery mechanism is enabled.\n"
-    findings = run_rules("192.0.2.11", {"show version": output}, None, NOW)
-    assert [finding.rule for finding in findings] == ["password-recovery"]
 
 
 @pytest.mark.parametrize(
@@ -284,13 +242,6 @@ def test_a_reason_matching_two_levels_gets_the_highest(reason: str) -> None:
 def test_a_planned_or_unknown_reload_is_no_finding(line: str) -> None:
     """Normal reasons, "Unknown reason" and no reason at all give nothing."""
     assert check_reload_reason("192.0.2.11", ParseShowVersion(line)) == []
-
-
-def test_run_rules_runs_the_reload_reason_rule() -> None:
-    """run_rules includes the reload reason rule for show version."""
-    output = "Last reload reason: Critical software exception\n"
-    findings = run_rules("192.0.2.11", {"show version": output}, None, NOW)
-    assert [finding.rule for finding in findings] == ["reload-reason"]
 
 
 def version_facts(version: str) -> ParseShowVersion:
@@ -447,17 +398,3 @@ def test_the_real_ios_xe_advisory_and_the_lab_version() -> None:
     lab = ParseShowVersion((SAMPLES / "show_version_iol_l2.txt").read_text(encoding="utf-8"))
     assert lab.version == "17.18.2"
     assert check_known_vulnerabilities("192.0.2.11", lab, [advisory]) == []
-
-
-def test_run_rules_checks_known_vulnerabilities_with_advisory_data() -> None:
-    """With a list of advisories, run_rules runs the vulnerability rule too."""
-    advisory = make_advisory({"IOS": ["15.2(7)E3"]})
-    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
-    findings = run_rules("192.0.2.11", {"show version": output}, [advisory], NOW)
-    assert [finding.rule for finding in findings] == ["known-vulnerability"]
-
-
-def test_run_rules_without_advisory_data_skips_the_vulnerability_rule() -> None:
-    """None means no advisory data was downloaded: the rule doesn't run (and doesn't crash)."""
-    output = "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(7)E3, RELEASE"
-    assert run_rules("192.0.2.11", {"show version": output}, None, NOW) == []
