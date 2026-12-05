@@ -13,7 +13,7 @@ from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
 from netaudit.findings import Finding, Severity
 from netaudit.host import Host
-from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, INTERFACES_COMMANDS, NEIGHBORS_COMMANDS, SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import COMMAND_FAILED, SCAN_TYPES, STATIC_SCAN_TOPICS, Scan, StaticScan
 
 
 @pytest.fixture(autouse=True)
@@ -181,21 +181,30 @@ class FakeConnection:
         return f"output of {command} on {self.host.ip}"
 
 
-def test_collect_device_info_stores_each_output_under_the_hosts_ip() -> None:
-    """Every device info command is run once and its output stored under that host."""
+def all_static_scan_commands() -> list[str]:
+    """Every command of every topic, in the order collect sends them."""
+    commands = []
+    for topic in STATIC_SCAN_TOPICS:
+        commands.extend(topic)
+    return commands
+
+
+def test_collect_sends_every_command_once_and_stores_its_output() -> None:
+    """Every topic's commands are sent once, in order, and each output stored under the host's IP."""
     scan = StaticScan()
     connection = FakeConnection("192.0.2.11")
-    scan.collect_device_info(connection)
-    assert connection.sent == list(DEVICE_INFO_COMMANDS)
-    assert scan.outputs == {
-        "192.0.2.11": {command: f"output of {command} on 192.0.2.11" for command in DEVICE_INFO_COMMANDS}
-    }
+    scan.collect(connection)
+    assert connection.sent == all_static_scan_commands()
+    expected = {}
+    for command in all_static_scan_commands():
+        expected[command] = f"output of {command} on 192.0.2.11"
+    assert scan.outputs == {"192.0.2.11": expected}
 
 
 def test_collecting_again_adds_to_the_hosts_outputs() -> None:
     """Output already stored for a host is kept when more is collected."""
     scan = StaticScan(outputs={"192.0.2.11": {"show earlier": "kept"}})
-    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    scan.collect(FakeConnection("192.0.2.11"))
     assert scan.outputs["192.0.2.11"]["show earlier"] == "kept"
     assert "show version" in scan.outputs["192.0.2.11"]
 
@@ -203,64 +212,16 @@ def test_collecting_again_adds_to_the_hosts_outputs() -> None:
 def test_each_host_gets_its_own_outputs() -> None:
     """Two hosts in one scan don't share or overwrite each other's output."""
     scan = StaticScan()
-    scan.collect_device_info(FakeConnection("192.0.2.11"))
-    scan.collect_device_info(FakeConnection("192.0.2.12"))
+    scan.collect(FakeConnection("192.0.2.11"))
+    scan.collect(FakeConnection("192.0.2.12"))
     assert set(scan.outputs) == {"192.0.2.11", "192.0.2.12"}
     assert scan.outputs["192.0.2.12"]["show version"] == "output of show version on 192.0.2.12"
 
 
-def test_every_device_info_command_is_an_allowed_read_command() -> None:
+def test_every_collected_command_is_an_allowed_read_command() -> None:
     """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
-    assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
-
-
-def test_collect_interfaces_stores_each_output_under_the_hosts_ip() -> None:
-    """Every interfaces command is run once and its output stored next to what the host already has."""
-    scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
-    connection = FakeConnection("192.0.2.11")
-    scan.collect_interfaces(connection)
-    assert connection.sent == list(INTERFACES_COMMANDS)
-    assert scan.outputs["192.0.2.11"]["show version"] == "kept"
-    for command in INTERFACES_COMMANDS:
-        assert scan.outputs["192.0.2.11"][command] == f"output of {command} on 192.0.2.11"
-
-
-def test_every_interfaces_command_is_an_allowed_read_command() -> None:
-    """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
-    assert set(INTERFACES_COMMANDS) <= READ_COMMANDS
-
-
-def test_collect_neighbors_stores_each_output_under_the_hosts_ip() -> None:
-    """Every neighbors command is run once and its output stored next to what the host already has."""
-    scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
-    connection = FakeConnection("192.0.2.11")
-    scan.collect_neighbors(connection)
-    assert connection.sent == list(NEIGHBORS_COMMANDS)
-    assert scan.outputs["192.0.2.11"]["show version"] == "kept"
-    for command in NEIGHBORS_COMMANDS:
-        assert scan.outputs["192.0.2.11"][command] == f"output of {command} on 192.0.2.11"
-
-
-def test_every_neighbors_command_is_an_allowed_read_command() -> None:
-    """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
-    assert set(NEIGHBORS_COMMANDS) <= READ_COMMANDS
-
-
-def test_collect_running_config_stores_it_under_the_hosts_ip() -> None:
-    """show running-config is sent once, and its output stored next to what the host already has."""
-    scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
-    connection = FakeConnection("192.0.2.11")
-    scan.collect_running_config(connection)
-    assert connection.sent == ["show running-config"]
-    assert scan.outputs["192.0.2.11"] == {
-        "show version": "kept",
-        "show running-config": "output of show running-config on 192.0.2.11",
-    }
-
-
-def test_show_running_config_is_an_allowed_read_command() -> None:
-    """Without it in READ_COMMANDS, run() would refuse it, and only against a real device."""
-    assert "show running-config" in READ_COMMANDS
+    for command in all_static_scan_commands():
+        assert command in READ_COMMANDS
 
 
 class FailingConnection(FakeConnection):
@@ -312,18 +273,8 @@ def test_an_error_that_isnt_command_failed_stores_nothing() -> None:
     assert scan.outputs == {"192.0.2.11": {}}
 
 
-def test_collect_runs_every_topic() -> None:
-    """collect gathers what each collect_* method would, in one call per host."""
-    scan = StaticScan()
-    connection = FakeConnection("192.0.2.11")
-    scan.collect(connection)
-    assert connection.sent == (
-        list(DEVICE_INFO_COMMANDS) + list(INTERFACES_COMMANDS) + list(NEIGHBORS_COMMANDS) + ["show running-config"]
-    )
-
-
 def test_collect_stops_at_a_failed_command() -> None:
-    """A CommandFailed from any topic comes out of collect, so the host loop can move on."""
+    """A CommandFailed comes out of collect, so the host loop can move on."""
     scan = StaticScan()
     with pytest.raises(CommandFailed):
         scan.collect(FailingConnection("192.0.2.11", "show version", CommandFailed("timed out")))

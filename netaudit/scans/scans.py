@@ -83,10 +83,16 @@ class Scan:
         return f"{len(self.findings)} {word}: " + ", ".join(parts)
 
 
-# Commands each topic method collects. Every one must also be in READ_COMMANDS, or run() refuses it.
-DEVICE_INFO_COMMANDS = ("show version",)  # the comma makes it a tuple of one command
-INTERFACES_COMMANDS = ("show interfaces switchport",)
-NEIGHBORS_COMMANDS = ("show cdp neighbors detail",)
+# The commands a static scan collects, grouped by topic. Every one must also be in READ_COMMANDS, or run()
+# refuses it. A new command goes in its topic's tuple; a new topic is a new tuple in STATIC_SCAN_TOPICS.
+DEVICE_INFO_COMMANDS = ("show version",)  # what the device is. The comma makes it a tuple of one command
+INTERFACES_COMMANDS = ("show interfaces switchport",)  # each interface's settings and state
+NEIGHBORS_COMMANDS = ("show cdp neighbors detail",)  # the devices it sees on its ports
+# Below privilege 15 the device can leave parts out: rules must not report "passed" from it until the
+# privilege level is checked.
+RUNNING_CONFIG_COMMANDS = ("show running-config",)
+# Every topic, in the order collect runs them
+STATIC_SCAN_TOPICS = (DEVICE_INFO_COMMANDS, INTERFACES_COMMANDS, NEIGHBORS_COMMANDS, RUNNING_CONFIG_COMMANDS)
 
 
 @dataclass(kw_only=True)
@@ -132,30 +138,11 @@ class StaticScan(Scan):
             self.findings.extend(run_rules(ip, usable, advisories, now))
 
     def collect(self, connection: Connection) -> None:
-        """Collect everything with all collect_* methods for one host, storing the outputs under the host's IP.
+        """Collect every topic's commands from the open connection's host, storing the outputs under its IP.
 
         A failed command is stored in outputs and raises CommandFailed, which stops the rest for this host."""
-        self.collect_device_info(connection)
-        self.collect_interfaces(connection)
-        self.collect_neighbors(connection)
-        self.collect_running_config(connection)
-
-    def collect_device_info(self, connection: Connection) -> None:
-        """Collect what the device is (model, IOS version) from the open connection's host."""
-        self._collect(connection, DEVICE_INFO_COMMANDS)
-
-    def collect_interfaces(self, connection: Connection) -> None:
-        """Collect each interface's settings and state (switchport mode, VLANs) from the open connection's host."""
-        self._collect(connection, INTERFACES_COMMANDS)
-
-    def collect_neighbors(self, connection: Connection) -> None:
-        """Collect the devices the open connection's host sees on its ports (CDP)."""
-        self._collect(connection, NEIGHBORS_COMMANDS)
-
-    def collect_running_config(self, connection: Connection) -> None:
-        """Collect the running configuration of the open connection's host. Below privilege 15 the device can
-        leave parts out: rules must not report "passed" from it until the privilege level is checked."""
-        self._collect(connection, ("show running-config",))  # the comma makes it a tuple of one command
+        for commands in STATIC_SCAN_TOPICS:
+            self._collect(connection, commands)
 
     def _collect(self, connection: Connection, commands: tuple[str, ...]) -> None:
         """Run each command on the open connection and store its output under the host's IP.

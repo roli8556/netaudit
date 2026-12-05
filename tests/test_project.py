@@ -24,10 +24,8 @@ from netaudit.log import LogCategory, LogLevel, ProjectLog
 from netaudit.project import SALT_FILE, Project, ProjectConfig, ProjectIssue
 from netaudit.scans.scans import (
     COMMAND_FAILED,
-    DEVICE_INFO_COMMANDS,
-    INTERFACES_COMMANDS,
-    NEIGHBORS_COMMANDS,
     SCAN_TYPES,
+    STATIC_SCAN_TOPICS,
     Scan,
     StaticScan,
 )
@@ -1025,14 +1023,13 @@ def test_run_scan_collects_from_every_host_and_saves_it(
     created.connectivity = {"192.0.2.11": None, "192.0.2.12": None}
     scan = StaticScan()
     created.run_scan(scan)
-    # Built from the topic tuples, so a new command in a tuple doesn't mean editing this test.
-    # A new topic tuple does: add it here.
-    all_commands = DEVICE_INFO_COMMANDS + INTERFACES_COMMANDS + NEIGHBORS_COMMANDS + ("show running-config",)
+    # Built from the topic tuples, so a new command or topic doesn't mean editing this test.
     expected = {}
     for ip in ("192.0.2.11", "192.0.2.12"):
         expected[ip] = {}
-        for command in all_commands:
-            expected[ip][command] = f"output of {command} on {ip}"
+        for topic in STATIC_SCAN_TOPICS:
+            for command in topic:
+                expected[ip][command] = f"output of {command} on {ip}"
     assert scan.outputs == expected
     assert scan.errors == {}
     assert created.scans == [scan]

@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 851 passed.
+  Expected: 844 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -101,12 +101,13 @@ Update this section in the commit of every step.
         A command IOL doesn't support (% Invalid input): parser from Cisco's documented format, marked in
         CLAUDE.md as "not verified on a device".
      b) Three changes first, each its own step (all decided by me):
-        [x] A. Topics, as already decided for StaticScan: one tuple + one collect_<topic> method per topic.
+        [x] A. Topics: one tuple per topic, all in STATIC_SCAN_TOPICS, which collect loops over (decided by me
+           2026-12-05: no collect_<topic> method per topic, they were near-identical).
            Device info (show version, show inventory, show privilege), interfaces (switchport, status, trunk,
            show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (vlan brief,
            spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
-           snooping and arp inspection). [x] First step done: INTERFACES_COMMANDS and collect_interfaces
-           (show interfaces switchport). The other topics get their tuple with their first command.
+           snooping and arp inspection). The other topics get their tuple with their first command, and the
+           tuple goes in STATIC_SCAN_TOPICS.
         [x] B. run_rules: one `if "<command>" in outputs:` block per command, its parser and its rules inside.
            Never outputs.get(command, ""): a command not collected (or failed) would give empty facts, and
            the rules would find nothing, so the host would look clean. Move the running-config (BPDU) and
@@ -128,8 +129,8 @@ Update this section in the commit of every step.
         Not parsed: holdtime, support/copyright, compiled, advertisement version, peer MAC, management
         address, PoE/phone lines. cdp_enabled: False on "% CDP is not enabled" (not verified on a device).
         No local_device_id in CdpLink (decided by me): our own name isn't in the output; the link analysis
-        (Milestone 8) knows which host the output came from. Collected in NEIGHBORS_COMMANDS
-        (collect_neighbors). Samples: raw lab output in ../sw1_raw_output.txt (outside the repo), sanitized
+        (Milestone 8) knows which host the output came from. Collected in NEIGHBORS_COMMANDS.
+        Samples: raw lab output in ../sw1_raw_output.txt (outside the repo), sanitized
         by Claude into tests/samples/. Recapture switchport, status, vlan brief and STP in one state.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
@@ -354,7 +355,7 @@ Update this section in the commit of every step.
       ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
       are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
   [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, in
-      INTERFACES_COMMANDS (collect_interfaces); run_rules creates the facts
+      INTERFACES_COMMANDS; run_rules creates the facts
       (not used yet). [ ] R5d: check_dtp.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
@@ -520,9 +521,10 @@ Order: A, C, D (structure), then B (encryption), then E.
   returns list[Finding] (empty = all well). One Finding per problem, not one per command (a command can show many
   problems, a problem can need several commands). Findings are NOT saved (decided by me): only the raw output is,
   and `StaticScan.check()` works the findings out again from it (`run_rules` in rules.py parses and runs the rules).
-- StaticScan collects by topic (decided by me): one method per topic (device info, later running config, security, QoS),
-  each with its own tuple of commands, all through `_collect`. They only collect, never check: checks are rules (Milestone 5).
-  The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
+- StaticScan collects by topic (decided by me): one tuple of commands per topic (DEVICE_INFO_COMMANDS,
+  INTERFACES_COMMANDS, NEIGHBORS_COMMANDS, RUNNING_CONFIG_COMMANDS, ...), all listed in STATIC_SCAN_TOPICS.
+  `collect` loops over it and runs each through `_collect` (one method, not one per topic: decided by me
+  2026-12-05). It only collects, never checks: checks are rules (Milestone 5). The connection comes in open. Errors are not caught there: the loop over the hosts records them in `errors`.
 - SCAN_TYPES is a plain dict on purpose (easy to read). Each new scan class gets a line, key = class name.
 - A scan stores host IPs, never Host objects (they contain passwords).
 - `Project.create(path, config, password)` and `Project.load(path, password)` are classmethods that return a complete Project.
