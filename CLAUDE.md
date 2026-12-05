@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 839 passed.
+  Expected: 840 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -101,13 +101,13 @@ Update this section in the commit of every step.
         A command IOL doesn't support (% Invalid input): parser from Cisco's documented format, marked in
         CLAUDE.md as "not verified on a device".
      b) Three changes first, each its own step (all decided by me):
-        A. Topics, as already decided for StaticScan: one tuple + one collect_<topic> method per topic.
+        [x] A. Topics, as already decided for StaticScan: one tuple + one collect_<topic> method per topic.
            Device info (show version, show inventory, show privilege), interfaces (switchport, status, trunk,
            show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (vlan brief,
            spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
            snooping and arp inspection). [x] First step done: INTERFACES_COMMANDS and collect_interfaces
            (show interfaces switchport). The other topics get their tuple with their first command.
-        B. run_rules: one `if "<command>" in outputs:` block per command, its parser and its rules inside.
+        [x] B. run_rules: one `if "<command>" in outputs:` block per command, its parser and its rules inside.
            Never outputs.get(command, ""): a command not collected (or failed) would give empty facts, and
            the rules would find nothing, so the host would look clean. Move the running-config (BPDU) and
            switchport parsing out from under `if "show version"`.
@@ -332,7 +332,7 @@ Update this section in the commit of every step.
       [x] R4a2 (written by me): check_bpdu_guard_enabled in rules_running_config.py: an interface with
       "switchport mode access" and without "spanning-tree bpduguard enable" (exact lines, `in` on the list)
       is one MEDIUM finding per port. Trunks and ports without a mode line (DTP) are left out. Wired into
-      run_rules by me (for now under `if "show version" in outputs`, with outputs.get(..., "")).
+      run_rules by me, now in its own `if "show running-config" in outputs:` block (step B).
       Unused ports rule dropped for now (decided by me): the config can't say whether a port is in use (Et0/1,
       the live DTP trunk, looks like the unused Et0/3), and VLANs are only in the running-config in VTP
       transparent/off mode. Needs show interfaces status (connected/notconnect) and show vlan brief, each

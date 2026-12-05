@@ -27,17 +27,22 @@ def run_rules(
     downloaded yet: then check_known_vulnerabilities doesn't run.
     now is the time rules compare dates with (StaticScan.check gives datetime.now(), tests a fixed one)."""
     findings = []
-    if "show version" in outputs: # All rules that need show version.
+    # One block per command: a rule only runs when its command's output is really there. Never
+    # outputs.get(command, ""): a missing command would give empty facts, the rules would find nothing,
+    # and the host would look clean although it was never checked.
+    if "show version" in outputs:
         show_version_facts = ParseShowVersion(outputs["show version"])
-        running_config_facts = ParseShowRunningConfig(outputs.get("show running-config", ""))
-        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs.get("show interfaces switchport", ""))
-        
         findings.extend(check_config_register(host_ip, show_version_facts))
         findings.extend(check_uptime(host_ip, show_version_facts))
         findings.extend(check_software_age(host_ip, show_version_facts, now))
         findings.extend(check_password_recovery(host_ip, show_version_facts))
         findings.extend(check_reload_reason(host_ip, show_version_facts))
-        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, show_version_facts, advisories))
+    if "show running-config" in outputs:
+        running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
+        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
+    if "show interfaces switchport" in outputs:
+        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
+        # No rules on it yet: check_dtp (R5d) comes here.
     return findings
