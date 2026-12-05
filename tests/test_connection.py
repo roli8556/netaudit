@@ -402,3 +402,8 @@ def test_an_error_that_isnt_from_connecting_is_not_turned_into_connect_failed(mo
 def test_show_interfaces_switchport_is_a_read_command() -> None:
     """It only shows each port's switchport settings and state, so it may always be sent."""
     assert "show interfaces switchport" in READ_COMMANDS
+
+
+def test_show_cdp_neighbors_detail_is_a_read_command() -> None:
+    """It only lists the neighbors CDP sees, so it may always be sent."""
+    assert "show cdp neighbors detail" in READ_COMMANDS

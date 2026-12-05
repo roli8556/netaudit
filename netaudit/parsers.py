@@ -4,6 +4,7 @@ Device output is untrusted. Each value is found with a simple regular expression
 found is None, so rules must treat None as unknown, never as passed."""
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from netaudit.host import is_valid_hostname
@@ -133,3 +134,73 @@ class ParseShowInterfacesSwitchport:
                 self.ports[current_port] = {}
             elif current_port is not None:  # a field of the current port
                 self.ports[current_port][key] = value
+
+
+@dataclass
+class CdpLink:
+    """One neighbor link from 'show cdp neighbors detail': a device CDP sees on one of our ports.
+    local_interface is our side of the link, every remote_ field is the neighbor's side.
+    None = the entry doesn't print that field (a router has no native VLAN line, for example)."""
+    local_interface: str | None  # our port, "Interface: Ethernet0/1"
+    remote_device_id: str | None  # the neighbor's name as it sends it, "Device ID: Switch2.example.com"
+    remote_ip_address: str | None  # the first "IP address:" under "Entry address(es):"
+    remote_platform: str | None  # e.g. "cisco WS-C2960X-48TS-L", "Linux Unix" on IOL
+    remote_capabilities: list[str]  # e.g. ["Router", "Switch", "IGMP"], [] if none are listed.
+    # Known limit: Cisco's "Two-port Mac Relay" (IP phones) has spaces, so it comes out as three words.
+    remote_interface: str | None  # the neighbor's port, "Port ID (outgoing port): Ethernet0/1"
+    remote_native_vlan: int | None  # the neighbor's native VLAN on this link
+    remote_duplex: str | None  # the neighbor's duplex on this link, e.g. "full"
+    remote_vtp_domain: str | None  # "VTP Management Domain: 'CORP'" -> "CORP", '' -> "" (empty, but printed)
+    remote_version: str | None  # the neighbor's IOS version, e.g. "17.18.2". None for non-IOS neighbors
+
+
+class ParseShowCdpNeighborsDetail:
+    """The facts from 'show cdp neighbors detail': every neighbor CDP sees, one entry per local port.
+    The same device on two of our ports is two entries."""
+
+    def __init__(self, output: str) -> None:
+        """Read every neighbor entry from the raw output of 'show cdp neighbors detail'. Never raises.
+
+        links is a list of CdpLink, [] if there are none. cdp_enabled is False when the device says CDP is
+        off, so "CDP off" and "CDP on, no neighbors" (both no links) are different facts."""
+        # With CDP off, the whole output is this one line (Cisco's format, not verified on a device yet)
+        self.cdp_enabled: bool = "% CDP is not enabled" not in output
+        self.links: list[CdpLink] = []
+        # Each link is one entry between lines of dashes ("-------------------------"). Splitting first means
+        # every search below only sees one link's lines, so a field can't be read from the next entry.
+        for entry in re.split(r"^-+\s*$", output, flags=re.MULTILINE):
+            # "Device ID: Switch2.example.com": the rest of the line, as the neighbor may send spaces in it
+            device_id = re.search(r"^Device ID: (.+?)\s*$", entry, re.MULTILINE)
+            if not device_id:  # not an entry: the text before the first dash line, or CDP is off
+                continue
+            # "Entry address(es): " then the next line "  IP address: 192.0.2.12". Anchored on the Entry line,
+            # because "IP address:" also appears under "Management address(es):".
+            ip_address = re.search(r"^Entry address\(es\):\s*\n\s+IP address: (\S+)", entry, re.MULTILINE)
+            # "Platform: Linux Unix,  Capabilities: Router Switch IGMP ": two values on one line
+            platform_line = re.search(r"^Platform: (.+?),\s+Capabilities: (.*)$", entry, re.MULTILINE)
+            # "Interface: Ethernet0/1,  Port ID (outgoing port): Ethernet0/1": our port, then theirs
+            interface_line = re.search(
+                r"^Interface: (.+?),\s+Port ID \(outgoing port\): (.+?)\s*$", entry, re.MULTILINE
+            )
+            native_vlan = re.search(r"^Native VLAN: (\d+)", entry, re.MULTILINE)
+            duplex = re.search(r"^Duplex: (\S+)", entry, re.MULTILINE)
+            vtp_domain = re.search(r"^VTP Management Domain: '(.*)'", entry, re.MULTILINE)
+            # The same regex as ParseShowVersion's version, so ours and theirs are read the same way
+            version = re.search(r"^Cisco IOS.*?, Version ([^\s,]+)", entry, re.MULTILINE)
+
+            # .split() with no argument splits on any run of spaces and drops the trailing one
+            capabilities = platform_line.group(2).split() if platform_line else []
+            self.links.append(
+                CdpLink(
+                    local_interface=interface_line.group(1) if interface_line else None,
+                    remote_device_id=device_id.group(1),
+                    remote_ip_address=ip_address.group(1) if ip_address else None,
+                    remote_platform=platform_line.group(1) if platform_line else None,
+                    remote_capabilities=capabilities,
+                    remote_interface=interface_line.group(2) if interface_line else None,
+                    remote_native_vlan=int(native_vlan.group(1)) if native_vlan else None,
+                    remote_duplex=duplex.group(1) if duplex else None,
+                    remote_vtp_domain=vtp_domain.group(1) if vtp_domain else None,
+                    remote_version=version.group(1) if version else None,
+                )
+            )

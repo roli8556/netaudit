@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 840 passed.
+  Expected: 851 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -119,8 +119,18 @@ Update this section in the commit of every step.
         tests/samples/ (no serials, MACs, real names or lab IPs), ParseShow<Command> parsing in __init__ (Claude
         writes the regex), tests, the command in READ_COMMANDS and its topic tuple, and an `if` block in
         run_rules that creates the facts object. One commit each.
-        Planned for CDP: neighbors = list of CdpNeighbor (a dataclass: device_id, ip_address, platform,
-        capabilities, local_interface, remote_interface, native_vlan, duplex, software), None if not found.
+        [x] CDP neighbors detail (2026-12-05): ParseShowCdpNeighborsDetail.links = list of CdpLink (one per
+        entry = one link, decided by me: the same device on two ports is two links, not one "neighbor").
+        local_interface is ours, every other field is remote_ (decided by me: verbose, can't be misread):
+        remote_device_id, remote_ip_address (the Entry address, not the Management one), remote_platform,
+        remote_capabilities (list), remote_interface, remote_native_vlan (int), remote_duplex,
+        remote_vtp_domain ('' = empty but printed, None = no line), remote_version (number only).
+        Not parsed: holdtime, support/copyright, compiled, advertisement version, peer MAC, management
+        address, PoE/phone lines. cdp_enabled: False on "% CDP is not enabled" (not verified on a device).
+        No local_device_id in CdpLink (decided by me): our own name isn't in the output; the link analysis
+        (Milestone 8) knows which host the output came from. Collected in NEIGHBORS_COMMANDS
+        (collect_neighbors). Samples: raw lab output in ../sw1_raw_output.txt (outside the repo), sanitized
+        by Claude into tests/samples/. Recapture switchport, status, vlan brief and STP in one state.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -419,6 +429,7 @@ Order: A, C, D (structure), then B (encryption), then E.
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
   ParseShowInterfacesSwitchport, every switch port's "Key: Value" fields.
+  ParseShowCdpNeighborsDetail, one CdpLink (a dataclass) per neighbor link, and cdp_enabled.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

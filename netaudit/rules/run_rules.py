@@ -4,7 +4,12 @@ from datetime import datetime
 
 from netaudit.advisories import Advisory
 from netaudit.findings import Finding
-from netaudit.parsers import ParseShowRunningConfig, ParseShowVersion, ParseShowInterfacesSwitchport
+from netaudit.parsers import (
+    ParseShowCdpNeighborsDetail,
+    ParseShowInterfacesSwitchport,
+    ParseShowRunningConfig,
+    ParseShowVersion,
+)
 from netaudit.rules.rules_show_version import (
     check_config_register,
     check_known_vulnerabilities,
@@ -45,4 +50,7 @@ def run_rules(
     if "show interfaces switchport" in outputs:
         show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
         # No rules on it yet: check_dtp (R5d) comes here.
+    if "show cdp neighbors detail" in outputs:
+        show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
+        # No rules on it yet.
     return findings

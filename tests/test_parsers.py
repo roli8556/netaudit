@@ -3,7 +3,13 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from netaudit.parsers import ParseShowInterfacesSwitchport, ParseShowRunningConfig, ParseShowVersion
+from netaudit.parsers import (
+    CdpLink,
+    ParseShowCdpNeighborsDetail,
+    ParseShowInterfacesSwitchport,
+    ParseShowRunningConfig,
+    ParseShowVersion,
+)
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -215,3 +221,119 @@ def test_interfaces_switchport_skips_lines_without_a_key() -> None:
 def test_interfaces_switchport_ignores_fields_before_the_first_port() -> None:
     """A "Key: Value" line with no "Name:" line before it belongs to no port, so it is left out."""
     assert ParseShowInterfacesSwitchport("Switchport: Enabled\n").ports == {}
+
+
+def test_empty_cdp_neighbors_detail_output() -> None:
+    """No neighbors (or nothing printed) is an empty list, never None, and CDP counts as on."""
+    facts = ParseShowCdpNeighborsDetail("")
+    assert facts.links == []
+    assert facts.cdp_enabled is True
+
+
+def test_cdp_neighbors_detail_with_cdp_off() -> None:
+    """With CDP off there are no links, and cdp_enabled says why."""
+    facts = ParseShowCdpNeighborsDetail("% CDP is not enabled\n")
+    assert facts.links == []
+    assert facts.cdp_enabled is False
+
+
+def test_cdp_neighbors_detail_reads_every_link_of_the_lab_switch() -> None:
+    """The IOL sample: Switch2 on two of our ports is two links, then a router."""
+    output = (SAMPLES / "show_cdp_neighbors_detail_iol_l2.txt").read_text(encoding="utf-8")
+    facts = ParseShowCdpNeighborsDetail(output)
+    assert facts.cdp_enabled is True
+    assert facts.links == [
+        CdpLink(
+            local_interface="Ethernet0/0",
+            remote_device_id="Switch2.example.com",
+            remote_ip_address="192.0.2.12",
+            remote_platform="Linux Unix",
+            remote_capabilities=["Router", "Switch", "IGMP"],
+            remote_interface="Ethernet0/0",
+            remote_native_vlan=99,
+            remote_duplex="full",
+            remote_vtp_domain="",
+            remote_version="17.18.2",
+        ),
+        CdpLink(
+            local_interface="Ethernet0/1",
+            remote_device_id="Switch2.example.com",
+            remote_ip_address="192.0.2.12",
+            remote_platform="Linux Unix",
+            remote_capabilities=["Router", "Switch", "IGMP"],
+            remote_interface="Ethernet0/1",
+            remote_native_vlan=1,
+            remote_duplex="full",
+            remote_vtp_domain="",
+            remote_version="17.18.2",
+        ),
+        CdpLink(
+            local_interface="Ethernet0/2",
+            remote_device_id="Router1.example.com",
+            remote_ip_address="192.0.2.100",
+            remote_platform="Linux Unix",
+            remote_capabilities=["Router"],
+            remote_interface="Ethernet0/1",
+            remote_native_vlan=None,  # a router prints no Native VLAN line
+            remote_duplex="full",
+            remote_vtp_domain=None,  # ...and no VTP line: unknown, not ""
+            remote_version="17.18.2",
+        ),
+    ]
+
+
+def test_cdp_neighbors_detail_with_windows_line_endings() -> None:
+    """A \\r before each line break doesn't end up in any value."""
+    output = (SAMPLES / "show_cdp_neighbors_detail_iol_l2.txt").read_text(encoding="utf-8")
+    unix = ParseShowCdpNeighborsDetail(output)
+    windows = ParseShowCdpNeighborsDetail(output.replace("\n", "\r\n"))
+    assert windows.links == unix.links
+
+
+def test_cdp_neighbors_detail_ip_address_is_the_entry_address() -> None:
+    """The management address can differ: the IP under "Entry address(es):" is the one kept."""
+    output = (
+        "-------------------------\n"
+        "Device ID: Switch2\n"
+        "Entry address(es): \n"
+        "  IP address: 192.0.2.12\n"
+        "Management address(es): \n"
+        "  IP address: 192.0.2.99\n"
+    )
+    assert ParseShowCdpNeighborsDetail(output).links[0].remote_ip_address == "192.0.2.12"
+
+
+def test_cdp_neighbors_detail_phone_in_ciscos_format() -> None:
+    """An IP phone (Cisco's documented format, not from the lab): a port ID with a space, no IOS version."""
+    output = (
+        "-------------------------\n"
+        "Device ID: SEP001122334455\n"
+        "Entry address(es): \n"
+        "  IP address: 192.0.2.50\n"
+        "Platform: Cisco IP Phone 8851,  Capabilities: Host Phone Two-port Mac Relay \n"
+        "Interface: GigabitEthernet1/0/5,  Port ID (outgoing port): Port 1\n"
+        "Holdtime : 170 sec\n"
+        "\n"
+        "Version :\n"
+        "sip88xx.12-8-1-0001-455\n"
+        "\n"
+        "advertisement version: 2\n"
+        "Duplex: full\n"
+    )
+    link = ParseShowCdpNeighborsDetail(output).links[0]
+    assert link.remote_platform == "Cisco IP Phone 8851"
+    assert "Phone" in link.remote_capabilities
+    assert link.local_interface == "GigabitEthernet1/0/5"
+    assert link.remote_interface == "Port 1"
+    assert link.remote_version is None
+    assert link.remote_native_vlan is None
+
+
+def test_cdp_neighbors_detail_entry_without_fields_gives_none() -> None:
+    """An entry with only a Device ID line: every other field is None, capabilities []."""
+    link = ParseShowCdpNeighborsDetail("-------------------------\nDevice ID: Switch2\n").links[0]
+    assert link.remote_device_id == "Switch2"
+    assert link.local_interface is None
+    assert link.remote_ip_address is None
+    assert link.remote_capabilities == []
+    assert link.remote_vtp_domain is None

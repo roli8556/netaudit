@@ -13,7 +13,7 @@ from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
 from netaudit.findings import Finding, Severity
 from netaudit.host import Host
-from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, INTERFACES_COMMANDS, SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, INTERFACES_COMMANDS, NEIGHBORS_COMMANDS, SCAN_TYPES, Scan, StaticScan
 
 
 @pytest.fixture(autouse=True)
@@ -230,6 +230,22 @@ def test_every_interfaces_command_is_an_allowed_read_command() -> None:
     assert set(INTERFACES_COMMANDS) <= READ_COMMANDS
 
 
+def test_collect_neighbors_stores_each_output_under_the_hosts_ip() -> None:
+    """Every neighbors command is run once and its output stored next to what the host already has."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
+    connection = FakeConnection("192.0.2.11")
+    scan.collect_neighbors(connection)
+    assert connection.sent == list(NEIGHBORS_COMMANDS)
+    assert scan.outputs["192.0.2.11"]["show version"] == "kept"
+    for command in NEIGHBORS_COMMANDS:
+        assert scan.outputs["192.0.2.11"][command] == f"output of {command} on 192.0.2.11"
+
+
+def test_every_neighbors_command_is_an_allowed_read_command() -> None:
+    """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
+    assert set(NEIGHBORS_COMMANDS) <= READ_COMMANDS
+
+
 def test_collect_running_config_stores_it_under_the_hosts_ip() -> None:
     """show running-config is sent once, and its output stored next to what the host already has."""
     scan = StaticScan(outputs={"192.0.2.11": {"show version": "kept"}})
@@ -301,7 +317,9 @@ def test_collect_runs_every_topic() -> None:
     scan = StaticScan()
     connection = FakeConnection("192.0.2.11")
     scan.collect(connection)
-    assert connection.sent == list(DEVICE_INFO_COMMANDS) + list(INTERFACES_COMMANDS) + ["show running-config"]
+    assert connection.sent == (
+        list(DEVICE_INFO_COMMANDS) + list(INTERFACES_COMMANDS) + list(NEIGHBORS_COMMANDS) + ["show running-config"]
+    )
 
 
 def test_collect_stops_at_a_failed_command() -> None:

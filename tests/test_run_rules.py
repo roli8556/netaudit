@@ -94,3 +94,8 @@ def test_run_rules_with_only_show_interfaces_switchport_finds_nothing_yet() -> N
     """Its facts are parsed on their own, but no rule uses them yet."""
     outputs = {"show interfaces switchport": "Name: Et0/1\nAdministrative Mode: dynamic auto\n"}
     assert run_rules("192.0.2.11", outputs, None, NOW) == []
+
+
+def test_run_rules_with_only_show_cdp_neighbors_detail_finds_nothing_yet() -> None:
+    """Its facts are parsed on their own, but no rule uses them yet."""
+    assert run_rules("192.0.2.11", {"show cdp neighbors detail": ""}, None, NOW) == []

@@ -86,6 +86,7 @@ class Scan:
 # Commands each topic method collects. Every one must also be in READ_COMMANDS, or run() refuses it.
 DEVICE_INFO_COMMANDS = ("show version",)  # the comma makes it a tuple of one command
 INTERFACES_COMMANDS = ("show interfaces switchport",)
+NEIGHBORS_COMMANDS = ("show cdp neighbors detail",)
 
 
 @dataclass(kw_only=True)
@@ -136,6 +137,7 @@ class StaticScan(Scan):
         A failed command is stored in outputs and raises CommandFailed, which stops the rest for this host."""
         self.collect_device_info(connection)
         self.collect_interfaces(connection)
+        self.collect_neighbors(connection)
         self.collect_running_config(connection)
 
     def collect_device_info(self, connection: Connection) -> None:
@@ -145,6 +147,10 @@ class StaticScan(Scan):
     def collect_interfaces(self, connection: Connection) -> None:
         """Collect each interface's settings and state (switchport mode, VLANs) from the open connection's host."""
         self._collect(connection, INTERFACES_COMMANDS)
+
+    def collect_neighbors(self, connection: Connection) -> None:
+        """Collect the devices the open connection's host sees on its ports (CDP)."""
+        self._collect(connection, NEIGHBORS_COMMANDS)
 
     def collect_running_config(self, connection: Connection) -> None:
         """Collect the running configuration of the open connection's host. Below privilege 15 the device can

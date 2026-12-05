@@ -26,6 +26,7 @@ from netaudit.scans.scans import (
     COMMAND_FAILED,
     DEVICE_INFO_COMMANDS,
     INTERFACES_COMMANDS,
+    NEIGHBORS_COMMANDS,
     SCAN_TYPES,
     Scan,
     StaticScan,
@@ -1026,7 +1027,7 @@ def test_run_scan_collects_from_every_host_and_saves_it(
     created.run_scan(scan)
     # Built from the topic tuples, so a new command in a tuple doesn't mean editing this test.
     # A new topic tuple does: add it here.
-    all_commands = DEVICE_INFO_COMMANDS + INTERFACES_COMMANDS + ("show running-config",)
+    all_commands = DEVICE_INFO_COMMANDS + INTERFACES_COMMANDS + NEIGHBORS_COMMANDS + ("show running-config",)
     expected = {}
     for ip in ("192.0.2.11", "192.0.2.12"):
         expected[ip] = {}
