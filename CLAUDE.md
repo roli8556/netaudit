@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 862 passed.
+  Expected: 864 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -147,11 +147,15 @@ Update this section in the commit of every step.
         Remote SPAN VLANs (a mirrored-traffic risk) in the same command.
         [x] show vlan (2026-12-07): ParseShowVlan.vlans = VLAN number -> Vlan (dataclass): vlan_id, name,
         status, ports (access ports, short names; trunks are never listed, so [] doesn't mean unused).
-        Only the first table is read: column positions from its dash line, a line with an empty VLAN
-        column continues the port list above, and the next dash line ends it (the private VLAN table also
-        has 4 columns). Collected in SWITCHING_COMMANDS (new topic). The lab capture has Et0/1 (the trunk
+        Sections are known by their header line (VLAN Name, VLAN Type, Remote SPAN VLANs, Primary
+        Secondary), rows are only read inside a known section (the private VLAN table also has 4 columns).
+        First table: column positions from its dash line, a line with an empty VLAN column continues the
+        port list above. Collected in SWITCHING_COMMANDS (new topic). The lab capture has Et0/1 (the trunk
         to SW2) as an access port in VLAN 1: DTP had not made it a trunk then.
+        [x] show vlan MTU (2026-12-07): mtu from the type table (None = no row). Sample recaptured with
+        RSPAN VLANs 50, 51, 60 configured.
         [ ] show vlan, Remote SPAN VLANs: remote_span_vlans: list[int], its own step (decided by me).
+        Verified on SW1: "50-51,60" on the line after the dash line, no spaces, ranges used.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories

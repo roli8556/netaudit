@@ -1,7 +1,9 @@
-
 VLAN Name                             Status    Ports
 ---- -------------------------------- --------- -------------------------------
 1    default                          active    Et0/1, Et0/3
+50   VLAN0050                         active
+51   VLAN0051                         active
+60   VLAN0060                         active
 99   MGMT                             active    Et0/0, Et0/2
 1002 fddi-default                     act/unsup
 1003 token-ring-default               act/unsup
@@ -11,6 +13,9 @@ VLAN Name                             Status    Ports
 VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2
 ---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------
 1    enet  100001     1500  -      -      -        -    -        0      0
+50   enet  100050     1500  -      -      -        -    -        0      0
+51   enet  100051     1500  -      -      -        -    -        0      0
+60   enet  100060     1500  -      -      -        -    -        0      0
 99   enet  100099     1500  -      -      -        -    -        0      0
 1002 fddi  101002     1500  -      -      -        -    -        0      0
 1003 tr    101003     1500  -      -      -        -    -        0      0
@@ -19,7 +24,7 @@ VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2
 
 Remote SPAN VLANs
 ------------------------------------------------------------------------------
-
+50-51,60
 
 Primary Secondary Type              Ports
 ------- --------- ----------------- ------------------------------------------

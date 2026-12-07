@@ -427,7 +427,8 @@ def test_interfaces_with_windows_line_endings() -> None:
 
 
 # Cisco's form for what the IOL sample doesn't show: a port list continued on the next line, a VLAN
-# without ports, other states, and a private VLAN table with rows that must not be read as VLANs.
+# without ports, other states, a type table with an MTU and a row for a VLAN the first table doesn't
+# list, and a private VLAN table with rows that must not be read as VLANs.
 VLAN_TABLES = (
     "\n"
     "VLAN Name                             Status    Ports\n"
@@ -437,6 +438,11 @@ VLAN_TABLES = (
     "10   Sales_Floor_2                    active    \n"
     "20   Old                              suspended Gi1/0/7\n"
     "30   Shut                             act/lshut \n"
+    "\n"
+    "VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2\n"
+    "---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------\n"
+    "10   enet  100010     9000  -      -      -        -    -        0      0   \n"
+    "40   enet  100040     1500  -      -      -        -    -        0      0   \n"
     "\n"
     "Primary Secondary Type              Ports\n"
     "------- --------- ----------------- ------------------------------------------\n"
@@ -450,12 +456,14 @@ def test_empty_vlan_output() -> None:
 
 
 def test_vlan_reads_every_vlan_of_the_lab_switch() -> None:
-    """The IOL sample: VLAN 1 and 99 with two access ports each, 1002-1005 without ports."""
+    """The IOL sample: VLAN 1 and 99 with two access ports each, 50, 51, 60 and 1002-1005 without ports,
+    every MTU 1500."""
     vlans = ParseShowVlan((SAMPLES / "show_vlan_iol_l2.txt").read_text(encoding="utf-8")).vlans
-    assert list(vlans) == [1, 99, 1002, 1003, 1004, 1005]
-    assert vlans[1] == Vlan(vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"])
-    assert vlans[99] == Vlan(vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"])
-    assert vlans[1002] == Vlan(vlan_id=1002, name="fddi-default", status="act/unsup", ports=[])
+    assert list(vlans) == [1, 50, 51, 60, 99, 1002, 1003, 1004, 1005]
+    assert vlans[1] == Vlan(vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"], mtu=1500)
+    assert vlans[50] == Vlan(vlan_id=50, name="VLAN0050", status="active", ports=[], mtu=1500)
+    assert vlans[99] == Vlan(vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"], mtu=1500)
+    assert vlans[1002] == Vlan(vlan_id=1002, name="fddi-default", status="act/unsup", ports=[], mtu=1500)
 
 
 def test_vlan_reads_a_port_list_continued_on_the_next_line() -> None:
@@ -473,9 +481,21 @@ def test_vlan_reads_other_states_and_empty_port_lists() -> None:
     assert vlans[30].status == "act/lshut"
 
 
-def test_vlan_reads_only_the_first_table() -> None:
-    """The private VLAN table also has 4 columns, but its rows aren't VLANs of the first table."""
+def test_vlan_doesnt_read_private_vlans_as_vlans() -> None:
+    """The private VLAN table also has 4 columns, but its rows aren't VLANs."""
     assert list(ParseShowVlan(VLAN_TABLES).vlans) == [1, 10, 20, 30]
+
+
+def test_vlan_reads_the_mtu_from_the_second_table() -> None:
+    """A VLAN's MTU comes from its row in the type table."""
+    assert ParseShowVlan(VLAN_TABLES).vlans[10].mtu == 9000
+
+
+def test_vlan_without_a_type_table_row_has_no_mtu() -> None:
+    """A VLAN without a row in the type table (cut-off output) has mtu None, not a guessed 1500."""
+    vlans = ParseShowVlan(VLAN_TABLES).vlans
+    assert vlans[1].mtu is None
+    assert vlans[20].mtu is None
 
 
 def test_vlan_with_an_error_finds_nothing() -> None:
