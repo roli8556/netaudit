@@ -4,7 +4,7 @@ Device output is untrusted. Each value is found with a simple regular expression
 found is None, so rules must treat None as unknown, never as passed."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from netaudit.host import is_valid_hostname
@@ -204,3 +204,88 @@ class ParseShowCdpNeighborsDetail:
                     remote_version=version.group(1) if version else None,
                 )
             )
+
+
+# The counters ParseShowInterfaces reads: our name -> regex, group 1 is the number. A counter the device
+# doesn't print for an interface (an SVI has no collisions) is left out of its counters, never 0.
+INTERFACE_COUNTERS = {
+    "input_errors": r"(\d+) input errors",
+    "crc": r"(\d+) CRC",
+    "frame": r"(\d+) frame",
+    "runts": r"(\d+) runts",
+    "giants": r"(\d+) giants",
+    "input_drops": r"Input queue: \d+/\d+/(\d+)/",  # size/max/drops/flushes: the third number
+    "output_errors": r"(\d+) output errors",
+    "collisions": r"(\d+) collisions",
+    "late_collisions": r"(\d+) late collision",  # Cisco prints it singular: "0 late collision"
+    "interface_resets": r"(\d+) interface resets",
+    "output_drops": r"Total output drops: (\d+)",
+}
+
+
+@dataclass
+class Interface:
+    """One interface from 'show interfaces'. None = the device doesn't print that line for it
+    (an SVI has no duplex line, a switch port no IP address)."""
+    name: str  # as printed, the long name: "Ethernet0/1", "GigabitEthernet1/0/2", "Vlan99"
+    status: str  # "up", "down" or "administratively down" (the line, layer 1)
+    protocol: str  # "up" or "down" (line protocol, layer 2)
+    port_state: str | None  # in brackets on switch ports: "connected", "notconnect", "err-disabled", ...
+    description: str | None
+    ip_address: str | None  # "192.0.2.11/24"
+    mtu: int | None
+    bandwidth_kbit: int | None  # BW, what routing protocols and QoS calculate with, not the link speed
+    reliability: int | None  # "reliability 255/255": out of 255, 255 = no errors lately (5-minute average)
+    duplex: str | None  # "Full", "Half" or "Auto" (not negotiated yet)
+    speed: str | None  # "1000Mb/s", "Auto-speed"
+    media_type: str | None  # "10/100/1000BaseTX"
+    counters: dict[str, int] = field(default_factory=dict)  # INTERFACE_COUNTERS name -> number
+
+
+class ParseShowInterfaces:
+    """The facts from 'show interfaces': every interface's state, settings and error counters.
+    Not parsed: MAC address and hardware, DLY, load, encapsulation, keepalive, flow control, ARP,
+    last input/output, rates, packet and byte counts, broadcasts, babbles, deferred, carrier, buffers."""
+
+    def __init__(self, output: str) -> None:
+        """Read every interface from the raw output of 'show interfaces'. Never raises.
+
+        interfaces maps each name to its Interface, {} if there are none."""
+        self.interfaces: dict[str, Interface] = {}
+        # Every interface starts with a line that isn't indented ("Ethernet0/1 is up, ..."), and the rest
+        # of its lines are. Splitting before every such line gives one block per interface, so a value
+        # can't be read from the next one. (?=\S) matches the place before a non-space, without taking it.
+        for block in re.split(r"^(?=\S)", output, flags=re.MULTILINE):
+            # "Ethernet0/1 is up, line protocol is up (connected)": name, status, protocol, port state.
+            # (?: ... )? is an optional group that isn't numbered: an SVI has no state in brackets.
+            first_line = re.match(r"(\S+) is (.+?), line protocol is (\S+)(?:.*\((\S+)\))?", block)
+            if not first_line:  # not an interface: empty text before the first one
+                continue
+            description = re.search(r"^\s+Description: (.+?)\s*$", block, re.MULTILINE)
+            ip_address = re.search(r"^\s+Internet address is (\S+)", block, re.MULTILINE)
+            mtu_line = re.search(r"^\s+MTU (\d+) bytes, BW (\d+) Kbit", block, re.MULTILINE)
+            reliability = re.search(r"^\s+reliability (\d+)/255", block, re.MULTILINE)
+            # "Full-duplex, Auto-speed, media type is 10/100/1000BaseTX", on Catalyst with
+            # ", link type is auto" before the media type: .*? skips whatever is between
+            duplex_line = re.search(
+                r"^\s+(\S+)-duplex, ([^,]+),.*?media type is (.+?)\s*$", block, re.MULTILINE
+            )
+            interface = Interface(
+                name=first_line.group(1),
+                status=first_line.group(2),
+                protocol=first_line.group(3),
+                port_state=first_line.group(4),  # None when the optional group didn't match
+                description=description.group(1) if description else None,
+                ip_address=ip_address.group(1) if ip_address else None,
+                mtu=int(mtu_line.group(1)) if mtu_line else None,
+                bandwidth_kbit=int(mtu_line.group(2)) if mtu_line else None,
+                reliability=int(reliability.group(1)) if reliability else None,
+                duplex=duplex_line.group(1) if duplex_line else None,
+                speed=duplex_line.group(2) if duplex_line else None,
+                media_type=duplex_line.group(3) if duplex_line else None,
+            )
+            for counter, pattern in INTERFACE_COUNTERS.items():
+                found = re.search(pattern, block)
+                if found:
+                    interface.counters[counter] = int(found.group(1))
+            self.interfaces[interface.name] = interface

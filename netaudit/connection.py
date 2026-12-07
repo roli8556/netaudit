@@ -20,7 +20,13 @@ ConfirmHostKey = Callable[[str, str], bool]
 
 # The only commands run() sends: read-only, matched exactly. Never filled from a project file or device output.
 READ_COMMANDS = frozenset(
-    {"show version", "show running-config", "show interfaces switchport", "show cdp neighbors detail"}
+    {
+        "show version",
+        "show running-config",
+        "show interfaces switchport",
+        "show interfaces",
+        "show cdp neighbors detail",
+    }
 )
 
 

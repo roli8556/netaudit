@@ -6,6 +6,7 @@ from pathlib import Path
 from netaudit.parsers import (
     CdpLink,
     ParseShowCdpNeighborsDetail,
+    ParseShowInterfaces,
     ParseShowInterfacesSwitchport,
     ParseShowRunningConfig,
     ParseShowVersion,
@@ -337,3 +338,87 @@ def test_cdp_neighbors_detail_entry_without_fields_gives_none() -> None:
     assert link.remote_ip_address is None
     assert link.remote_capabilities == []
     assert link.remote_vtp_domain is None
+
+
+# Cisco's form for what the IOL sample doesn't show: a port that's down, err-disabled and shut down,
+# a description, half duplex with collisions, Catalyst's "link type" part, lower reliability.
+INTERFACES_BLOCKS = (
+    "GigabitEthernet1/0/2 is down, line protocol is down (notconnect) \n"
+    "  Description: Printer floor 2\n"
+    "  MTU 1500 bytes, BW 10000 Kbit/sec, DLY 1000 usec, \n"
+    "     reliability 200/255, txload 1/255, rxload 1/255\n"
+    "  Auto-duplex, Auto-speed, media type is 10/100/1000BaseTX\n"
+    "GigabitEthernet1/0/3 is down, line protocol is down (err-disabled) \n"
+    "  Half-duplex, 100Mb/s, link type is auto, media type is 10/100/1000BaseTX\n"
+    "     0 output errors, 12 collisions, 3 interface resets\n"
+    "     0 babbles, 7 late collision, 0 deferred\n"
+    "GigabitEthernet1/0/4 is administratively down, line protocol is down (disabled) \n"
+)
+
+
+def test_empty_interfaces_output() -> None:
+    """No interfaces."""
+    assert ParseShowInterfaces("").interfaces == {}
+
+
+def test_interfaces_reads_every_interface_of_the_lab_switch() -> None:
+    """The IOL sample: four switch ports and the management SVI."""
+    output = (SAMPLES / "show_interfaces_iol_l2.txt").read_text(encoding="utf-8")
+    interfaces = ParseShowInterfaces(output).interfaces
+    assert list(interfaces) == ["Ethernet0/0", "Ethernet0/1", "Ethernet0/2", "Ethernet0/3", "Vlan99"]
+    port = interfaces["Ethernet0/1"]
+    assert (port.status, port.protocol, port.port_state) == ("up", "up", "connected")
+    assert (port.duplex, port.speed, port.media_type) == ("Full", "Auto-speed", "10/100/1000BaseTX")
+    assert (port.mtu, port.bandwidth_kbit, port.reliability) == (1500, 10000, 255)
+    assert port.description is None
+    assert port.ip_address is None
+    assert port.counters["interface_resets"] == 1
+    assert port.counters["late_collisions"] == 0
+
+
+def test_interfaces_svi_has_an_address_and_no_port_fields() -> None:
+    """An SVI has an IP address, but no port state, no duplex line and no collision counters."""
+    output = (SAMPLES / "show_interfaces_iol_l2.txt").read_text(encoding="utf-8")
+    svi = ParseShowInterfaces(output).interfaces["Vlan99"]
+    assert svi.ip_address == "192.0.2.11/24"
+    assert svi.port_state is None
+    assert svi.duplex is None
+    assert "collisions" not in svi.counters
+    assert svi.counters["input_errors"] == 0
+
+
+def test_interfaces_reads_ports_that_are_down() -> None:
+    """notconnect, err-disabled and administratively down, each with its state in brackets."""
+    interfaces = ParseShowInterfaces(INTERFACES_BLOCKS).interfaces
+    assert interfaces["GigabitEthernet1/0/2"].port_state == "notconnect"
+    assert interfaces["GigabitEthernet1/0/3"].port_state == "err-disabled"
+    shut = interfaces["GigabitEthernet1/0/4"]
+    assert (shut.status, shut.protocol, shut.port_state) == ("administratively down", "down", "disabled")
+
+
+def test_interfaces_reads_description_reliability_duplex_and_counters() -> None:
+    """A description, lower reliability, auto and half duplex, Catalyst's link type part, non-zero counters."""
+    interfaces = ParseShowInterfaces(INTERFACES_BLOCKS).interfaces
+    assert interfaces["GigabitEthernet1/0/2"].description == "Printer floor 2"
+    assert interfaces["GigabitEthernet1/0/2"].reliability == 200
+    assert interfaces["GigabitEthernet1/0/2"].duplex == "Auto"
+    half = interfaces["GigabitEthernet1/0/3"]
+    assert (half.duplex, half.speed, half.media_type) == ("Half", "100Mb/s", "10/100/1000BaseTX")
+    assert half.counters == {"output_errors": 0, "collisions": 12, "late_collisions": 7, "interface_resets": 3}
+
+
+def test_interfaces_with_lines_missing_gives_none() -> None:
+    """An interface with only its first line: every other field is None, no counters."""
+    shut = ParseShowInterfaces(INTERFACES_BLOCKS).interfaces["GigabitEthernet1/0/4"]
+    assert shut.description is None
+    assert shut.mtu is None
+    assert shut.reliability is None
+    assert shut.duplex is None
+    assert shut.media_type is None
+    assert shut.counters == {}
+
+
+def test_interfaces_with_windows_line_endings() -> None:
+    """\\r\\n line endings give the same interfaces."""
+    windows = INTERFACES_BLOCKS.replace("\n", "\r\n")
+    assert ParseShowInterfaces(windows).interfaces == ParseShowInterfaces(INTERFACES_BLOCKS).interfaces
