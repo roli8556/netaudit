@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 871 passed.
+  Expected: 882 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -174,6 +174,17 @@ Update this section in the commit of every step.
         secondary), ports on a row without a secondary (skipped), a port list continued on the next line.
         SW1 is now in VTP transparent mode with private VLANs 100-103 and 110, Et0/3 a private VLAN host
         port: matters for the "one state" recapture and the show vtp status sample.
+        [x] show spanning-tree (2026-12-07): ParseShowSpanningTree.vlans = VLAN number -> StpVlan: protocol,
+        is_root, root_ (the root bridge: priority, address, our cost and port towards it, its timers = the
+        ones in use) and bridge_ (this switch: priority, address, timers, aging time), ports = short name
+        -> StpPort (role, state, cost, port priority and number, link_type as printed: "P2p Edge",
+        "P2p *ROOT_Inc"). Both priorities as printed, so the same unit (decided by me: 32769 = 32768 +
+        VLAN 1). Timers parsed (decided by me). Each VLAN block is split at "Bridge ID" so the root's and
+        our Address/Hello Time lines can't be mixed up. root_port is the long name ("Ethernet0/1").
+        Verified: root (SW1 sample) and non-root (SW2 sample: Cost and Port lines), rstp, P2p.
+        Not verified on a device: ieee (pvst), Edge, BLK, "BKN*" touching the cost, *ROOT_Inc. MST not
+        parsed ("MST0" blocks are skipped). A VLAN without active ports has no block, so a missing VLAN
+        is not "STP off". A private VLAN host port (Et0/3) shows under its primary VLAN (100).
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -475,6 +486,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowCdpNeighborsDetail, one CdpLink (a dataclass) per neighbor link, and cdp_enabled.
   ParseShowInterfaces, one Interface (a dataclass) per interface, with its error counters.
   ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN, private VLAN).
+  ParseShowSpanningTree, one StpVlan (root, this bridge, timers) per VLAN with an StpPort per port.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

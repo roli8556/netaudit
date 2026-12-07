@@ -417,3 +417,8 @@ def test_show_interfaces_is_a_read_command() -> None:
 def test_show_vlan_is_a_read_command() -> None:
     """It only lists the VLANs and their access ports, so it may always be sent."""
     assert "show vlan" in READ_COMMANDS
+
+
+def test_show_spanning_tree_is_a_read_command() -> None:
+    """It only shows each VLAN's spanning tree, so it may always be sent."""
+    assert "show spanning-tree" in READ_COMMANDS

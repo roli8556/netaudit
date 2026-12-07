@@ -9,6 +9,7 @@ from netaudit.parsers import (
     ParseShowInterfaces,
     ParseShowInterfacesSwitchport,
     ParseShowRunningConfig,
+    ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
 )
@@ -61,4 +62,7 @@ def run_rules(
     if "show vlan" in outputs:
         show_vlan_facts = ParseShowVlan(outputs["show vlan"])
         # No rules on it yet: the unused ports rule comes here (with show interfaces).
+    if "show spanning-tree" in outputs:
+        show_spanning_tree_facts = ParseShowSpanningTree(outputs["show spanning-tree"])
+        # No rules on it yet.
     return findings

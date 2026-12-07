@@ -9,8 +9,10 @@ from netaudit.parsers import (
     ParseShowInterfaces,
     ParseShowInterfacesSwitchport,
     ParseShowRunningConfig,
+    ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    StpPort,
     Vlan,
 )
 
@@ -619,3 +621,120 @@ def test_vlan_reads_a_non_operational_pair_and_a_continued_port_list() -> None:
     assert vlans[60].private_vlan_type == "non-operational"
     assert vlans[60].private_vlan_ports == ["Gi1/0/1", "Gi1/0/2", "Gi1/0/3"]
     assert vlans[99].is_private_vlan is False
+
+
+# Cisco's form for what SW1 and SW2 don't show (not verified on a device): pvst ("ieee"), changed timers
+# from the root, an edge port, a blocked port, and a port shut down by root guard ("BKN*" touching the cost).
+STP_NON_ROOT = (
+    "VLAN0010\n"
+    "  Spanning tree enabled protocol ieee\n"
+    "  Root ID    Priority    24586\n"
+    "             Address     0000.0000.0200\n"
+    "             Cost        100\n"
+    "             Port        2 (Ethernet0/1)\n"
+    "             Hello Time   1 sec  Max Age 10 sec  Forward Delay  7 sec\n"
+    "\n"
+    "  Bridge ID  Priority    32778  (priority 32768 sys-id-ext 10)\n"
+    "             Address     0000.0000.0100\n"
+    "             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec\n"
+    "             Aging Time  300 sec\n"
+    "\n"
+    "Interface           Role Sts Cost      Prio.Nbr Type\n"
+    "------------------- ---- --- --------- -------- --------------------------------\n"
+    "Et0/1               Root FWD 100       128.2    P2p \n"
+    "Gi1/0/5             Desg FWD 4         128.5    P2p Edge \n"
+    "Gi1/0/6             Altn BLK 4         128.6    P2p \n"
+    "Gi1/0/7             Desg BKN*4         128.7    P2p *ROOT_Inc \n"
+)
+
+
+def test_empty_spanning_tree_output() -> None:
+    """No VLANs."""
+    assert ParseShowSpanningTree("").vlans == {}
+
+
+def test_spanning_tree_reads_every_vlan_of_the_lab_switch() -> None:
+    """The IOL sample: SW1 is root of VLAN 1, 99 and 100, every value at its default."""
+    output = (SAMPLES / "show_spanning_tree_iol_l2.txt").read_text(encoding="utf-8")
+    vlans = ParseShowSpanningTree(output).vlans
+    assert list(vlans) == [1, 99, 100]
+    vlan = vlans[1]
+    assert vlan.protocol == "rstp"
+    assert vlan.is_root is True
+    assert (vlan.root_priority, vlan.root_address) == (32769, "0000.0000.0100")
+    assert (vlan.root_cost, vlan.root_port) == (None, None)
+    assert (vlan.root_hello_time, vlan.root_max_age, vlan.root_forward_delay) == (2, 20, 15)
+    assert (vlan.bridge_priority, vlan.bridge_address) == (32769, "0000.0000.0100")
+    assert (vlan.bridge_hello_time, vlan.bridge_max_age, vlan.bridge_forward_delay) == (2, 20, 15)
+    assert vlan.bridge_aging_time == 300
+    assert vlan.ports == {
+        "Et0/1": StpPort(
+            interface="Et0/1", role="Desg", state="FWD", cost=100, port_priority=128, port_number=2,
+            link_type="P2p",
+        ),
+    }
+    assert vlans[99].bridge_priority == 32867  # 32768 + VLAN 99
+    assert list(vlans[99].ports) == ["Et0/0", "Et0/2"]
+
+
+def test_spanning_tree_private_vlan_host_port_is_in_its_primary_vlan() -> None:
+    """Et0/3 is a host port in isolated VLAN 101: spanning tree runs for it in primary VLAN 100."""
+    output = (SAMPLES / "show_spanning_tree_iol_l2.txt").read_text(encoding="utf-8")
+    vlans = ParseShowSpanningTree(output).vlans
+    assert list(vlans[100].ports) == ["Et0/3"]
+    assert 101 not in vlans
+
+
+def test_spanning_tree_reads_a_non_root_switch() -> None:
+    """SW2 isn't root: the root's values (SW1), SW2's cost and port towards it, its own values."""
+    output = (SAMPLES / "show_spanning_tree_nonroot_iol_l2.txt").read_text(encoding="utf-8")
+    vlans = ParseShowSpanningTree(output).vlans
+    assert list(vlans) == [1, 99]
+    vlan = vlans[1]
+    assert vlan.is_root is False
+    assert (vlan.root_priority, vlan.root_address) == (32769, "0000.0000.0100")
+    assert (vlan.root_cost, vlan.root_port) == (100, "Ethernet0/1")
+    assert (vlan.bridge_priority, vlan.bridge_address) == (32769, "0000.0000.0200")
+    assert (vlan.ports["Et0/1"].role, vlan.ports["Et0/1"].state) == ("Root", "FWD")
+    assert vlans[99].root_port == "Ethernet0/0"
+
+
+def test_spanning_tree_reads_pvst_and_the_root_timers_in_use() -> None:
+    """pvst is "ieee". The root's changed timers are read from the root part, ours from the bridge part."""
+    vlan = ParseShowSpanningTree(STP_NON_ROOT).vlans[10]
+    assert vlan.protocol == "ieee"
+    assert (vlan.root_priority, vlan.root_address) == (24586, "0000.0000.0200")
+    assert (vlan.root_hello_time, vlan.root_max_age, vlan.root_forward_delay) == (1, 10, 7)
+    assert (vlan.bridge_hello_time, vlan.bridge_max_age, vlan.bridge_forward_delay) == (2, 20, 15)
+
+
+def test_spanning_tree_reads_port_roles_states_and_types() -> None:
+    """An edge port, a blocked port, and a broken port whose "BKN*" touches the cost."""
+    ports = ParseShowSpanningTree(STP_NON_ROOT).vlans[10].ports
+    assert ports["Gi1/0/5"].link_type == "P2p Edge"
+    assert (ports["Gi1/0/6"].role, ports["Gi1/0/6"].state) == ("Altn", "BLK")
+    broken = ports["Gi1/0/7"]
+    assert (broken.state, broken.cost, broken.link_type) == ("BKN", 4, "P2p *ROOT_Inc")
+
+
+def test_spanning_tree_with_lines_missing_gives_none() -> None:
+    """A VLAN line alone: every value None, not root, no ports."""
+    vlan = ParseShowSpanningTree("VLAN0020\n").vlans[20]
+    assert vlan.protocol is None
+    assert vlan.is_root is False
+    assert vlan.root_priority is None
+    assert vlan.bridge_priority is None
+    assert vlan.root_hello_time is None
+    assert vlan.bridge_aging_time is None
+    assert vlan.ports == {}
+
+
+def test_spanning_tree_skips_mst_instances() -> None:
+    """MST isn't parsed yet: its "MST0" blocks aren't VLANs, so nothing is read."""
+    assert ParseShowSpanningTree("MST0\n  Spanning tree enabled protocol mstp\n").vlans == {}
+
+
+def test_spanning_tree_with_windows_line_endings() -> None:
+    """\\r\\n line endings give the same VLANs."""
+    windows = STP_NON_ROOT.replace("\n", "\r\n")
+    assert ParseShowSpanningTree(windows).vlans == ParseShowSpanningTree(STP_NON_ROOT).vlans

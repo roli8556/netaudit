@@ -450,3 +450,109 @@ class ParseShowVlan:
                     port = port.strip()
                     if port != "":
                         current_secondary.private_vlan_ports.append(port)
+
+
+@dataclass
+class StpPort:
+    """One port's row in a VLAN's spanning tree, from 'show spanning-tree'."""
+    interface: str  # short name, "Et0/1" (the same form as switchport and show vlan)
+    role: str  # "Root", "Desg", "Altn", "Back", "Mstr", "Disb"
+    state: str  # "FWD", "BLK", "LRN", "LIS", "DIS", "BKN" (broken: shut down by a guard)
+    cost: int
+    port_priority: int  # "128.2" -> 128
+    port_number: int  # "128.2" -> 2
+    link_type: str  # as printed: "P2p", "Shr", "P2p Edge" (portfast active), "P2p *ROOT_Inc", ...
+
+
+@dataclass
+class StpVlan:
+    """One VLAN's spanning tree from 'show spanning-tree'. None = the line wasn't printed.
+    root_ fields are about the root bridge (its timers are the ones in use, every switch takes them
+    from the root), bridge_ fields about this switch (its timers only count if it becomes root)."""
+    vlan_id: int
+    protocol: str | None  # "rstp" (rapid-pvst), "ieee" (pvst)
+    root_priority: int | None  # as printed, includes the VLAN: 32769 = 32768 + VLAN 1
+    root_address: str | None  # the root bridge's MAC
+    is_root: bool  # "This bridge is the root"
+    root_cost: int | None  # our path cost to the root. None when we are the root
+    root_port: str | None  # our port towards the root, long name: "Ethernet0/1". None when we are the root
+    root_hello_time: int | None  # seconds, default 2
+    root_max_age: int | None  # seconds, default 20
+    root_forward_delay: int | None  # seconds, default 15
+    bridge_priority: int | None  # as printed, the same unit as root_priority
+    bridge_address: str | None  # our MAC
+    bridge_hello_time: int | None
+    bridge_max_age: int | None
+    bridge_forward_delay: int | None
+    bridge_aging_time: int | None  # seconds a learned MAC address is kept, default 300
+    ports: dict[str, StpPort] = field(default_factory=dict)  # interface -> its row
+
+
+class ParseShowSpanningTree:
+    """The facts from 'show spanning-tree': for every VLAN, the root bridge, this switch's own values,
+    and every port's role and state.
+
+    A VLAN without active ports isn't printed, so a VLAN missing here doesn't mean spanning tree is off
+    for it. Not parsed: MST ("MST0" blocks are skipped, so vlans is {} in MST mode)."""
+
+    def __init__(self, output: str) -> None:
+        """Read every VLAN from the raw output of 'show spanning-tree'. Never raises.
+
+        vlans maps each VLAN number to its StpVlan, {} if there are none."""
+        self.vlans: dict[int, StpVlan] = {}
+        # Every VLAN starts with a line like "VLAN0001" (spaces may follow): split before each one, so a
+        # value can't be read from the next VLAN
+        for block in re.split(r"^(?=VLAN\d+\s*$)", output, flags=re.MULTILINE):
+            vlan_line = re.match(r"VLAN(\d+)\s*$", block, re.MULTILINE)
+            if not vlan_line:  # the text before the first VLAN
+                continue
+            # The root's lines come before "Bridge ID", ours after it, and both have Address and Hello
+            # Time lines: splitting there makes each search only see its own part.
+            # "".partition("x") gives ("", "", ""), so without a "Bridge ID" line bridge_part is "".
+            root_part, _, bridge_part = block.partition("Bridge ID")
+            protocol = re.search(r"^\s+Spanning tree enabled protocol (\S+)", root_part, re.MULTILINE)
+            root_priority = re.search(r"^\s+Root ID\s+Priority\s+(\d+)", root_part, re.MULTILINE)
+            root_address = re.search(r"^\s+Address\s+(\S+)", root_part, re.MULTILINE)
+            root_cost = re.search(r"^\s+Cost\s+(\d+)", root_part, re.MULTILINE)
+            root_port = re.search(r"^\s+Port\s+\d+ \((\S+)\)", root_part, re.MULTILINE)  # "Port 2 (Ethernet0/1)"
+            # "Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec": three timers on one line
+            timers = r"^\s+Hello Time\s+(\d+) sec\s+Max Age\s+(\d+) sec\s+Forward Delay\s+(\d+) sec"
+            root_timers = re.search(timers, root_part, re.MULTILINE)
+            # bridge_part starts right after "Bridge ID": "  Priority    32769  (priority 32768 ..."
+            bridge_priority = re.match(r"\s+Priority\s+(\d+)", bridge_part)
+            bridge_address = re.search(r"^\s+Address\s+(\S+)", bridge_part, re.MULTILINE)
+            bridge_timers = re.search(timers, bridge_part, re.MULTILINE)
+            aging_time = re.search(r"^\s+Aging Time\s+(\d+)", bridge_part, re.MULTILINE)
+            vlan = StpVlan(
+                vlan_id=int(vlan_line.group(1)),
+                protocol=protocol.group(1) if protocol else None,
+                root_priority=int(root_priority.group(1)) if root_priority else None,
+                root_address=root_address.group(1) if root_address else None,
+                is_root="This bridge is the root" in root_part,
+                root_cost=int(root_cost.group(1)) if root_cost else None,
+                root_port=root_port.group(1) if root_port else None,
+                root_hello_time=int(root_timers.group(1)) if root_timers else None,
+                root_max_age=int(root_timers.group(2)) if root_timers else None,
+                root_forward_delay=int(root_timers.group(3)) if root_timers else None,
+                bridge_priority=int(bridge_priority.group(1)) if bridge_priority else None,
+                bridge_address=bridge_address.group(1) if bridge_address else None,
+                bridge_hello_time=int(bridge_timers.group(1)) if bridge_timers else None,
+                bridge_max_age=int(bridge_timers.group(2)) if bridge_timers else None,
+                bridge_forward_delay=int(bridge_timers.group(3)) if bridge_timers else None,
+                bridge_aging_time=int(aging_time.group(1)) if aging_time else None,
+            )
+            # "Et0/1               Desg FWD 100       128.2    P2p ": interface, role, state, cost,
+            # priority.number, type. "BKN*4" (a broken port) has a * and maybe no space before the cost.
+            # The header row doesn't match: "Sts" isn't three capital letters.
+            port_row = r"^(\S+)\s+(\S+)\s+([A-Z]{3})\*?\s*(\d+)\s+(\d+)\.(\d+)\s+(.*?)\s*$"
+            for row in re.finditer(port_row, bridge_part, re.MULTILINE):
+                vlan.ports[row.group(1)] = StpPort(
+                    interface=row.group(1),
+                    role=row.group(2),
+                    state=row.group(3),
+                    cost=int(row.group(4)),
+                    port_priority=int(row.group(5)),
+                    port_number=int(row.group(6)),
+                    link_type=row.group(7),
+                )
+            self.vlans[vlan.vlan_id] = vlan

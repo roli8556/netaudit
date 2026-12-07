@@ -27,6 +27,7 @@ READ_COMMANDS = frozenset(
         "show interfaces",
         "show cdp neighbors detail",
         "show vlan",
+        "show spanning-tree",
     }
 )
 
