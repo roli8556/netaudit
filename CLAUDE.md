@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 864 passed.
+  Expected: 868 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -154,8 +154,10 @@ Update this section in the commit of every step.
         to SW2) as an access port in VLAN 1: DTP had not made it a trunk then.
         [x] show vlan MTU (2026-12-07): mtu from the type table (None = no row). Sample recaptured with
         RSPAN VLANs 50, 51, 60 configured.
-        [ ] show vlan, Remote SPAN VLANs: remote_span_vlans: list[int], its own step (decided by me).
-        Verified on SW1: "50-51,60" on the line after the dash line, no spaces, ranges used.
+        [x] show vlan, Remote SPAN VLANs (2026-12-07): Vlan.is_remote_span (decided by me: a bool on the
+        VLAN, not a separate list). None = section not in the output (unknown), False = not listed,
+        True = listed. Verified on SW1: "50-51,60" on the line after the dash line, no spaces, ranges
+        used and expanded. A listed VLAN missing from the first table is skipped.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -456,7 +458,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowInterfacesSwitchport, every switch port's "Key: Value" fields.
   ParseShowCdpNeighborsDetail, one CdpLink (a dataclass) per neighbor link, and cdp_enabled.
   ParseShowInterfaces, one Interface (a dataclass) per interface, with its error counters.
-  ParseShowVlan, one Vlan (a dataclass) per VLAN, from the first table.
+  ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN).
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

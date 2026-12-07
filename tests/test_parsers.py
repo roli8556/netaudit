@@ -457,13 +457,23 @@ def test_empty_vlan_output() -> None:
 
 def test_vlan_reads_every_vlan_of_the_lab_switch() -> None:
     """The IOL sample: VLAN 1 and 99 with two access ports each, 50, 51, 60 and 1002-1005 without ports,
-    every MTU 1500."""
+    every MTU 1500, VLANs 50, 51 and 60 are Remote SPAN."""
     vlans = ParseShowVlan((SAMPLES / "show_vlan_iol_l2.txt").read_text(encoding="utf-8")).vlans
     assert list(vlans) == [1, 50, 51, 60, 99, 1002, 1003, 1004, 1005]
-    assert vlans[1] == Vlan(vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"], mtu=1500)
-    assert vlans[50] == Vlan(vlan_id=50, name="VLAN0050", status="active", ports=[], mtu=1500)
-    assert vlans[99] == Vlan(vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"], mtu=1500)
-    assert vlans[1002] == Vlan(vlan_id=1002, name="fddi-default", status="act/unsup", ports=[], mtu=1500)
+    assert vlans[1] == Vlan(
+        vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"], mtu=1500, is_remote_span=False
+    )
+    assert vlans[50] == Vlan(
+        vlan_id=50, name="VLAN0050", status="active", ports=[], mtu=1500, is_remote_span=True
+    )
+    assert vlans[51].is_remote_span is True
+    assert vlans[60].is_remote_span is True
+    assert vlans[99] == Vlan(
+        vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"], mtu=1500, is_remote_span=False
+    )
+    assert vlans[1002] == Vlan(
+        vlan_id=1002, name="fddi-default", status="act/unsup", ports=[], mtu=1500, is_remote_span=False
+    )
 
 
 def test_vlan_reads_a_port_list_continued_on_the_next_line() -> None:
@@ -507,3 +517,66 @@ def test_vlan_with_windows_line_endings() -> None:
     """\\r\\n line endings give the same VLANs."""
     windows = VLAN_TABLES.replace("\n", "\r\n")
     assert ParseShowVlan(windows).vlans == ParseShowVlan(VLAN_TABLES).vlans
+
+
+# One VLAN table for the Remote SPAN tests: each test adds its own Remote SPAN section after it
+RSPAN_VLAN_TABLE = (
+    "VLAN Name                             Status    Ports\n"
+    "---- -------------------------------- --------- -------------------------------\n"
+    "50   VLAN0050                         active    \n"
+    "60   VLAN0060                         active    \n"
+    "70   VLAN0070                         active    \n"
+    "99   MGMT                             active    Et0/0\n"
+    "\n"
+)
+
+
+def test_vlan_without_a_remote_span_section_is_unknown() -> None:
+    """Output cut off before the Remote SPAN section: is_remote_span stays None, not False."""
+    assert ParseShowVlan(VLAN_TABLES).vlans[10].is_remote_span is None
+
+
+def test_vlan_with_an_empty_remote_span_section() -> None:
+    """The section is there but lists nothing (SW1 before RSPAN was configured): every VLAN is False."""
+    output = RSPAN_VLAN_TABLE + (
+        "Remote SPAN VLANs\n"
+        "------------------------------------------------------------------------------\n"
+        "\n"
+        "Primary Secondary Type              Ports\n"
+    )
+    for vlan in ParseShowVlan(output).vlans.values():
+        assert vlan.is_remote_span is False
+
+
+def test_vlan_reads_remote_span_with_spaces_ranges_and_a_continued_line() -> None:
+    """Another platform may print "50, 60" or continue a long list on the next line."""
+    output = RSPAN_VLAN_TABLE + (
+        "Remote SPAN VLANs\n"
+        "------------------------------------------------------------------------------\n"
+        "50, 60-61,\n"
+        "70\n"
+        "\n"
+        "Primary Secondary Type              Ports\n"
+    )
+    vlans = ParseShowVlan(output).vlans
+    assert vlans[50].is_remote_span is True
+    assert vlans[60].is_remote_span is True
+    assert vlans[70].is_remote_span is True
+    assert vlans[99].is_remote_span is False
+    assert 61 not in vlans  # listed in the range, but not in the VLAN table: not added
+
+
+def test_vlan_remote_span_rows_end_at_the_private_vlan_header() -> None:
+    """A number in the private VLAN table doesn't mark a VLAN as Remote SPAN."""
+    output = RSPAN_VLAN_TABLE + (
+        "Remote SPAN VLANs\n"
+        "------------------------------------------------------------------------------\n"
+        "50\n"
+        "\n"
+        "Primary Secondary Type              Ports\n"
+        "------- --------- ----------------- ------------------------------------------\n"
+        "60\n"
+    )
+    vlans = ParseShowVlan(output).vlans
+    assert vlans[50].is_remote_span is True
+    assert vlans[60].is_remote_span is False

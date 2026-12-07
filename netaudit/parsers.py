@@ -300,24 +300,28 @@ class Vlan:
     ports: list[str] = field(default_factory=list)  # access ports in this VLAN, short names: ["Et0/1"].
     # Trunk ports are never listed here, so [] doesn't mean the VLAN is unused.
     mtu: int | None = None  # from the second table. None = its row wasn't there (cut-off output)
+    # True = a Remote SPAN VLAN: it carries a copy of traffic to another switch. None = the Remote SPAN
+    # section wasn't in the output (cut-off), so unknown: never read None as "not mirrored".
+    is_remote_span: bool | None = None
 
 
 class ParseShowVlan:
-    """The facts from 'show vlan': every VLAN with its name, status, access ports and MTU.
+    """The facts from 'show vlan': every VLAN with its name, status, access ports and MTU, and whether
+    it is a Remote SPAN VLAN.
 
     The output has several sections, each starting with a header line. The header says which section
     the following lines belong to, so a row is only read inside a section this parser knows.
     In the first table (VLAN, Name, Status, Ports) the dash line under the header gives where each
     column starts, so a column is cut out by position. In the second table every value is one word.
     Not parsed: type, SAID, parent, ring, bridge, STP and translation columns (FDDI and Token Ring
-    leftovers), Remote SPAN VLANs (step 2), private VLANs."""
+    leftovers), private VLANs."""
 
     def __init__(self, output: str) -> None:
         """Read every VLAN from the raw output of 'show vlan'. Never raises.
 
         vlans maps each VLAN number to its Vlan, {} if there is no table (an error, a router)."""
         self.vlans: dict[int, Vlan] = {}
-        section: str | None = None  # "vlans", "types", or None (before the first header, or not read)
+        section: str | None = None  # "vlans", "types", "rspan", or None (before the first header, or not read)
         column_starts: list[int] | None = None  # where VLAN, Name, Status and Ports start, from the dash line
         current_vlan: Vlan | None = None  # the VLAN a continued port list belongs to
         for line in output.splitlines():
@@ -328,7 +332,13 @@ class ParseShowVlan:
             if line.startswith("VLAN Type"):
                 section = "types"
                 continue
-            if line.startswith("Remote SPAN VLANs") or line.startswith("Primary Secondary"):
+            if line.startswith("Remote SPAN VLANs"):
+                section = "rspan"
+                # The section is there, so every VLAN not listed in it is known not to be Remote SPAN
+                for vlan in self.vlans.values():
+                    vlan.is_remote_span = False
+                continue
+            if line.startswith("Primary Secondary"):
                 section = None
                 continue
 
@@ -370,3 +380,20 @@ class ParseShowVlan:
                     vlan_id = int(parts[0])
                     if vlan_id in self.vlans:  # a row for a VLAN the first table didn't list is skipped
                         self.vlans[vlan_id].mtu = int(parts[3])
+
+            elif section == "rspan":
+                # "50-51,60" (verified on SW1): VLANs and ranges split by commas, no spaces. Every line
+                # until the next header is read, so a list continued on the next line is read too. The
+                # dash line and empty lines have no numbers, so they mark nothing.
+                for part in line.split(","):
+                    part = part.strip()  # "60  " -> "60" (SW1 ends the line with spaces)
+                    listed: list[int] = []  # the VLAN numbers this part stands for
+                    if part.isdigit():  # one VLAN: "60"
+                        listed.append(int(part))
+                    elif re.fullmatch(r"\d+-\d+", part):  # a range: "50-51" = 50 and 51
+                        first, last = part.split("-")
+                        for vlan_id in range(int(first), int(last) + 1):
+                            listed.append(vlan_id)
+                    for vlan_id in listed:
+                        if vlan_id in self.vlans:  # a VLAN the first table didn't list is skipped, as for MTU
+                            self.vlans[vlan_id].is_remote_span = True
