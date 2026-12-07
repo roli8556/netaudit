@@ -330,7 +330,7 @@ class ParseShowVlan:
         self.vlans: dict[int, Vlan] = {}
         # "vlans", "types", "rspan", "private", or None (before the first header)
         section: str | None = None
-        column_starts: list[int] | None = None  # where VLAN, Name, Status and Ports start, from the dash line
+        vlan_column_starts: list[int] | None = None  # where VLAN, Name, Status and Ports start, from the dash line
         current_vlan: Vlan | None = None  # the VLAN a continued port list belongs to
         private_column_starts: list[int] | None = None  # Primary, Secondary, Type, Ports, from its dash line
         current_secondary: Vlan | None = None  # the secondary a continued private VLAN port list belongs to
@@ -358,29 +358,29 @@ class ParseShowVlan:
             if section == "vlans":
                 # "---- -------------------------------- --------- -----": runs of dashes split by spaces
                 if re.fullmatch(r"-+( +-+)+\s*", line):
-                    column_starts = []
+                    vlan_column_starts = []
                     for dashes in re.finditer(r"-+", line):  # every run of dashes, in order
-                        column_starts.append(dashes.start())
+                        vlan_column_starts.append(dashes.start())
                     continue
                 # Before the dash line (or a table of another shape) there are no positions to cut at
-                if column_starts is None or len(column_starts) != 4 or line.strip() == "":
+                if vlan_column_starts is None or len(vlan_column_starts) != 4 or line.strip() == "":
                     continue
-                vlan_text = line[:column_starts[1]].strip()
+                vlan_text = line[:vlan_column_starts[1]].strip()
                 if vlan_text == "":  # a long port list continued: the ports belong to the VLAN above
                     if current_vlan is None:
                         continue
                 elif vlan_text.isdigit():  # a new VLAN
                     current_vlan = Vlan(
                         vlan_id=int(vlan_text),
-                        name=line[column_starts[1]:column_starts[2]].strip(),
-                        status=line[column_starts[2]:column_starts[3]].strip(),
+                        name=line[vlan_column_starts[1]:vlan_column_starts[2]].strip(),
+                        status=line[vlan_column_starts[2]:vlan_column_starts[3]].strip(),
                     )
                     self.vlans[current_vlan.vlan_id] = current_vlan
                 else:  # not a VLAN row
                     current_vlan = None
                     continue
                 # "Et0/1, Et0/3" -> ["Et0/1", "Et0/3"]. An empty Ports column adds nothing.
-                for port in line[column_starts[3]:].split(","):
+                for port in line[vlan_column_starts[3]:].split(","):
                     port = port.strip()
                     if port != "":
                         current_vlan.ports.append(port)
