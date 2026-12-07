@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 882 passed.
+  Expected: 890 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -92,7 +92,12 @@ Update this section in the commit of every step.
   Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
-  0. NEXT SESSION, START HERE (planned and decided by me 2026-12-05): parsers first, rules after.
+  00. NEXT SESSION, START HERE (decided by me 2026-12-07): I review the parser classes we wrote on
+     2026-12-07 before any new code: ParseShowInterfaces (Interface, SHOW_INTERFACES_COUNTERS),
+     ParseShowVlan (Vlan: MTU, is_remote_span, private VLANs), ParseShowSpanningTree (StpVlan, StpPort),
+     ParseShowVtpStatus, and their tests in tests/test_parsers.py. Go through them with me line by line,
+     answer my questions, and only then continue with the parser order in 0c (next: port-security).
+  0. Parsers first, rules after (planned and decided by me 2026-12-05).
      Many parser classes now, then many rules that use them. The rule steps below (R4b, R5d) wait until then.
      a) I paste the output of all these from SW1 at once (after `terminal length 0`): show interfaces
         switchport, show cdp neighbors detail, show vlan,
@@ -185,6 +190,15 @@ Update this section in the commit of every step.
         Not verified on a device: ieee (pvst), Edge, BLK, "BKN*" touching the cost, *ROOT_Inc. MST not
         parsed ("MST0" blocks are skipped). A VLAN without active ports has no block, so a missing VLAN
         is not "STP off". A private VLAN host port (Et0/3) shows under its primary VLAN (100).
+        [x] show vtp status (2026-12-07): ParseShowVtpStatus, facts on the parser (one set per device):
+        version_capable ("1 to 3"), version, domain ("" = printed empty, None = no line), pruning_enabled,
+        traps_enabled, last_modified_by (an IP, 0.0.0.0 = never), last_modified_at (text as printed:
+        "12-7-26 12:42:51" = month-day-year, verified by me), mode and revision (read only after
+        "Feature VLAN:"). In server/client mode VTP isn't in the running-config, so this is the only
+        source. Samples: SW1 transparent, SW2 server with an empty domain (the risky case).
+        Not verified: version 3 (more Feature blocks, primary server; a v3 capture later, decided by me),
+        a domain name, pruning or traps on. Never add "show vtp password" to READ_COMMANDS: it prints the
+        VTP password in clear text, and a scan must never hold a secret.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -487,6 +501,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowInterfaces, one Interface (a dataclass) per interface, with its error counters.
   ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN, private VLAN).
   ParseShowSpanningTree, one StpVlan (root, this bridge, timers) per VLAN with an StpPort per port.
+  ParseShowVtpStatus, the VTP mode, version, domain and revision.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

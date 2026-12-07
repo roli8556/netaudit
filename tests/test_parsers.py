@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowVtpStatus,
     StpPort,
     Vlan,
 )
@@ -738,3 +739,67 @@ def test_spanning_tree_with_windows_line_endings() -> None:
     """\\r\\n line endings give the same VLANs."""
     windows = STP_NON_ROOT.replace("\n", "\r\n")
     assert ParseShowSpanningTree(windows).vlans == ParseShowSpanningTree(STP_NON_ROOT).vlans
+
+
+def test_empty_vtp_status_output() -> None:
+    """Nothing printed: every value None."""
+    facts = ParseShowVtpStatus("")
+    assert facts.version_capable is None
+    assert facts.version is None
+    assert facts.domain is None
+    assert facts.pruning_enabled is None
+    assert facts.traps_enabled is None
+    assert facts.last_modified_by is None
+    assert facts.last_modified_at is None
+    assert facts.mode is None
+    assert facts.revision is None
+
+
+def test_vtp_status_of_a_transparent_switch() -> None:
+    """SW1 in transparent mode: revision 0, no domain, last changed locally."""
+    facts = ParseShowVtpStatus((SAMPLES / "show_vtp_status_iol_l2.txt").read_text(encoding="utf-8"))
+    assert facts.version_capable == "1 to 3"
+    assert facts.version == 1
+    assert facts.domain == ""
+    assert facts.pruning_enabled is False
+    assert facts.traps_enabled is False
+    assert (facts.last_modified_by, facts.last_modified_at) == ("192.0.2.11", "12-7-26 12:42:51")
+    assert facts.mode == "Transparent"
+    assert facts.revision == 0
+
+
+def test_vtp_status_of_a_server_switch() -> None:
+    """SW2 in server mode with an empty domain: the case VTP rules look for."""
+    facts = ParseShowVtpStatus((SAMPLES / "show_vtp_status_server_iol_l2.txt").read_text(encoding="utf-8"))
+    assert facts.mode == "Server"
+    assert facts.domain == ""
+    assert facts.revision == 1
+    assert facts.last_modified_by == "0.0.0.0"  # nobody has changed the VLANs through VTP yet
+
+
+def test_vtp_status_reads_a_domain_and_enabled_pruning() -> None:
+    """Cisco's form, not verified on a device: a domain name, pruning and traps on."""
+    output = (
+        "VTP Domain Name                 : CORP\n"
+        "VTP Pruning Mode                : Enabled\n"
+        "VTP Traps Generation            : Enabled\n"
+    )
+    facts = ParseShowVtpStatus(output)
+    assert facts.domain == "CORP"
+    assert facts.pruning_enabled is True
+    assert facts.traps_enabled is True
+
+
+def test_vtp_status_reads_the_mode_only_from_the_vlan_feature() -> None:
+    """A mode line outside the "Feature VLAN" block (version 3 has more blocks) isn't read as the mode."""
+    output = (
+        "Feature MST:\n"
+        "VTP Operating Mode                : Client\n"
+    )
+    assert ParseShowVtpStatus(output).mode is None
+
+
+def test_vtp_status_with_windows_line_endings() -> None:
+    """\\r\\n line endings give the same facts."""
+    output = (SAMPLES / "show_vtp_status_iol_l2.txt").read_text(encoding="utf-8")
+    assert vars(ParseShowVtpStatus(output.replace("\n", "\r\n"))) == vars(ParseShowVtpStatus(output))

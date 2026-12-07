@@ -422,3 +422,8 @@ def test_show_vlan_is_a_read_command() -> None:
 def test_show_spanning_tree_is_a_read_command() -> None:
     """It only shows each VLAN's spanning tree, so it may always be sent."""
     assert "show spanning-tree" in READ_COMMANDS
+
+
+def test_show_vtp_status_is_a_read_command() -> None:
+    """It only shows the switch's VTP settings, so it may always be sent."""
+    assert "show vtp status" in READ_COMMANDS

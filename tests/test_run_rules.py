@@ -114,3 +114,8 @@ def test_run_rules_with_only_show_vlan_finds_nothing_yet() -> None:
 def test_run_rules_with_only_show_spanning_tree_finds_nothing_yet() -> None:
     """Its facts are parsed on their own, but no rule uses them yet."""
     assert run_rules("192.0.2.11", {"show spanning-tree": ""}, None, NOW) == []
+
+
+def test_run_rules_with_only_show_vtp_status_finds_nothing_yet() -> None:
+    """Its facts are parsed on their own, but no rule uses them yet."""
+    assert run_rules("192.0.2.11", {"show vtp status": ""}, None, NOW) == []

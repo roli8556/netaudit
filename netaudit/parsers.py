@@ -556,3 +556,41 @@ class ParseShowSpanningTree:
                     link_type=row.group(7),
                 )
             self.vlans[vlan.vlan_id] = vlan
+
+
+class ParseShowVtpStatus:
+    """The facts from 'show vtp status': the switch's VTP mode, version, domain and revision.
+    In server and client mode these are not in the running-config (VTP keeps them in vlan.dat).
+
+    Only the "Feature VLAN" block's mode is read: VTP version 3 prints more Feature blocks (MST,
+    UNKNOWN), each with its own mode (not verified on a device). Not parsed: device ID (a MAC), local
+    updater, maximum and existing VLAN counts (show vlan has the VLANs), MD5 digest."""
+
+    def __init__(self, output: str) -> None:
+        """Read the facts from the raw output of 'show vtp status'. Never raises.
+        Every value is None when its line isn't printed (an error, a device without VTP)."""
+        # "VTP Version capable             : 1 to 3": the name, spaces, " : ", the value.
+        # \s?(.*?)\s*$ allows an empty value: "VTP Domain Name                 : " -> ""
+        version_capable = re.search(r"^VTP Version capable\s+:\s?(.*?)\s*$", output, re.MULTILINE)
+        version = re.search(r"^VTP version running\s+:\s*(\d+)", output, re.MULTILINE)
+        domain = re.search(r"^VTP Domain Name\s+:\s?(.*?)\s*$", output, re.MULTILINE)
+        pruning = re.search(r"^VTP Pruning Mode\s+:\s*(\S+)", output, re.MULTILINE)
+        traps = re.search(r"^VTP Traps Generation\s+:\s*(\S+)", output, re.MULTILINE)
+        # "Configuration last modified by 192.0.2.11 at 12-7-26 12:42:51": who (0.0.0.0 = nobody yet) and when
+        modified = re.search(r"^Configuration last modified by (\S+) at (.+?)\s*$", output, re.MULTILINE)
+        # The mode and revision belong to the VLAN feature: only search after "Feature VLAN:", so a later
+        # Feature block (version 3) can't be read instead
+        _, _, feature_vlan = output.partition("Feature VLAN:")
+        mode = re.search(r"^VTP Operating Mode\s+:\s*(.*?)\s*$", feature_vlan, re.MULTILINE)
+        revision = re.search(r"^Configuration Revision\s+:\s*(\d+)", feature_vlan, re.MULTILINE)
+
+        self.version_capable: str | None = version_capable.group(1) if version_capable else None  # "1 to 3"
+        self.version: int | None = int(version.group(1)) if version else None  # the version running
+        self.domain: str | None = domain.group(1) if domain else None  # "" = no domain (printed empty)
+        self.pruning_enabled: bool | None = pruning.group(1) == "Enabled" if pruning else None
+        self.traps_enabled: bool | None = traps.group(1) == "Enabled" if traps else None
+        self.last_modified_by: str | None = modified.group(1) if modified else None  # an IP, "0.0.0.0"
+        # "12-7-26 12:42:51" = month-day-year (verified on SW1), kept as printed
+        self.last_modified_at: str | None = modified.group(2) if modified else None
+        self.mode: str | None = mode.group(1) if mode else None  # "Server", "Client", "Transparent", "Off"
+        self.revision: int | None = int(revision.group(1)) if revision else None  # higher wins in a domain

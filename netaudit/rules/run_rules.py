@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowVtpStatus,
 )
 from netaudit.rules.rules_show_version import (
     check_config_register,
@@ -64,5 +65,8 @@ def run_rules(
         # No rules on it yet: the unused ports rule comes here (with show interfaces).
     if "show spanning-tree" in outputs:
         show_spanning_tree_facts = ParseShowSpanningTree(outputs["show spanning-tree"])
+        # No rules on it yet.
+    if "show vtp status" in outputs:
+        show_vtp_status_facts = ParseShowVtpStatus(outputs["show vtp status"])
         # No rules on it yet.
     return findings
