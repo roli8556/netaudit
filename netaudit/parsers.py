@@ -289,3 +289,60 @@ class ParseShowInterfaces:
                 if found:
                     interface.counters[counter] = int(found.group(1))
             self.interfaces[interface.name] = interface
+
+
+@dataclass
+class Vlan:
+    """One VLAN from the first table of 'show vlan'."""
+    vlan_id: int
+    name: str  # IOS cuts it to fit the column
+    status: str  # "active", "suspended", "act/unsup" (1002-1005), "act/lshut" (shutdown), ...
+    ports: list[str] = field(default_factory=list)  # access ports in this VLAN, short names: ["Et0/1"].
+    # Trunk ports are never listed here, so [] doesn't mean the VLAN is unused.
+
+
+class ParseShowVlan:
+    """The facts from 'show vlan': every VLAN with its name, status and access ports.
+
+    Only the first table is read (VLAN, Name, Status, Ports). The dash line under its header
+    ("---- ------...") gives where each column starts, so a column is cut out by position.
+    Not parsed yet: the second table (type, SAID, MTU, ...), Remote SPAN VLANs, private VLANs."""
+
+    def __init__(self, output: str) -> None:
+        """Read every VLAN from the raw output of 'show vlan'. Never raises.
+
+        vlans maps each VLAN number to its Vlan, {} if there is no table (an error, a router)."""
+        self.vlans: dict[int, Vlan] = {}
+        column_starts: list[int] | None = None  # where VLAN, Name, Status and Ports start, from the dash line
+        current_vlan: Vlan | None = None  # the VLAN a continued port list belongs to
+        for line in output.splitlines():
+            # "---- -------------------------------- --------- -----": runs of dashes split by spaces
+            if re.fullmatch(r"-+( +-+)+\s*", line):
+                if column_starts is not None:  # the next table starts: the VLAN table is done
+                    break
+                column_starts = []
+                for dashes in re.finditer(r"-+", line):  # every run of dashes, in order
+                    column_starts.append(dashes.start())
+                continue
+            # Before the dash line (or a table of another shape) there are no positions to cut at
+            if column_starts is None or len(column_starts) != 4 or line.strip() == "":
+                continue
+            vlan_text = line[:column_starts[1]].strip()
+            if vlan_text == "":  # a long port list continued: the ports belong to the VLAN above
+                if current_vlan is None:
+                    continue
+            elif vlan_text.isdigit():  # a new VLAN
+                current_vlan = Vlan(
+                    vlan_id=int(vlan_text),
+                    name=line[column_starts[1]:column_starts[2]].strip(),
+                    status=line[column_starts[2]:column_starts[3]].strip(),
+                )
+                self.vlans[current_vlan.vlan_id] = current_vlan
+            else:  # not a VLAN row
+                current_vlan = None
+                continue
+            # "Et0/1, Et0/3" -> ["Et0/1", "Et0/3"]. An empty Ports column adds nothing.
+            for port in line[column_starts[3]:].split(","):
+                port = port.strip()
+                if port != "":
+                    current_vlan.ports.append(port)

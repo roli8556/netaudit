@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 852 passed.
+  Expected: 862 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -95,7 +95,7 @@ Update this section in the commit of every step.
   0. NEXT SESSION, START HERE (planned and decided by me 2026-12-05): parsers first, rules after.
      Many parser classes now, then many rules that use them. The rule steps below (R4b, R5d) wait until then.
      a) I paste the output of all these from SW1 at once (after `terminal length 0`): show interfaces
-        switchport, show cdp neighbors detail, show vlan brief, show interfaces trunk,
+        switchport, show cdp neighbors detail, show vlan, show interfaces trunk,
         show spanning-tree, show vtp status, show port-security, show interfaces, show etherchannel summary,
         show ip interface brief, show ip ssh, show inventory, show privilege, show lldp neighbors detail.
         A command IOL doesn't support (% Invalid input): parser from Cisco's documented format, marked in
@@ -104,7 +104,7 @@ Update this section in the commit of every step.
         [x] A. Topics: one tuple per topic, all in STATIC_SCAN_TOPICS, which collect loops over (decided by me
            2026-12-05: no collect_<topic> method per topic, they were near-identical).
            Device info (show version, show inventory, show privilege), interfaces (switchport, trunk,
-           show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (vlan brief,
+           show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (show vlan,
            spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
            snooping and arp inspection). The other topics get their tuple with their first command, and the
            tuple goes in STATIC_SCAN_TOPICS.
@@ -114,7 +114,7 @@ Update this section in the commit of every step.
            switchport parsing out from under `if "show version"`.
         [x] C. test_project.py test_run_scan_collects_from_every_host_and_saves_it builds its expected outputs
            from the command tuples, so a new command doesn't mean editing it (a new topic tuple does).
-     c) Then one parser per step, in this order: CDP neighbors detail, show interfaces, vlan brief,
+     c) Then one parser per step, in this order: CDP neighbors detail, show interfaces, show vlan,
         interfaces trunk, spanning-tree, vtp status, port-security, etherchannel summary,
         ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail. Each step: sanitized sample in
         tests/samples/ (no serials, MACs, real names or lab IPs), ParseShow<Command> parsing in __init__ (Claude
@@ -131,7 +131,7 @@ Update this section in the commit of every step.
         No local_device_id in CdpLink (decided by me): our own name isn't in the output; the link analysis
         (Milestone 8) knows which host the output came from. Collected in NEIGHBORS_COMMANDS.
         Samples: raw lab output in ../sw1_raw_output.txt (outside the repo), sanitized
-        by Claude into tests/samples/. Recapture switchport, show interfaces, vlan brief and STP in one state.
+        by Claude into tests/samples/. Recapture switchport, show interfaces, show vlan and STP in one state.
         show interfaces status dropped (decided by me 2026-12-07): show interfaces has the state, duplex,
         speed and type, and switchport the VLAN, so it would be a second source of the same facts.
         [x] show interfaces (2026-12-07): ParseShowInterfaces.interfaces = name (long, as printed:
@@ -143,6 +143,15 @@ Update this section in the commit of every step.
         input/output, rates, packet/byte counts, broadcasts, babbles, deferred, carrier, buffers.
         Short names (switchport: Et0/1) vs long names (show interfaces, CDP: Ethernet0/1): converting
         waits until a rule joins facts from both. Collected in INTERFACES_COMMANDS.
+        show vlan instead of show vlan brief (decided by me 2026-12-07): the same first table, plus the
+        Remote SPAN VLANs (a mirrored-traffic risk) in the same command.
+        [x] show vlan (2026-12-07): ParseShowVlan.vlans = VLAN number -> Vlan (dataclass): vlan_id, name,
+        status, ports (access ports, short names; trunks are never listed, so [] doesn't mean unused).
+        Only the first table is read: column positions from its dash line, a line with an empty VLAN
+        column continues the port list above, and the next dash line ends it (the private VLAN table also
+        has 4 columns). Collected in SWITCHING_COMMANDS (new topic). The lab capture has Et0/1 (the trunk
+        to SW2) as an access port in VLAN 1: DTP had not made it a trunk then.
+        [ ] show vlan, Remote SPAN VLANs: remote_span_vlans: list[int], its own step (decided by me).
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -357,8 +366,8 @@ Update this section in the commit of every step.
       run_rules by me, now in its own `if "show running-config" in outputs:` block (step B).
       Unused ports rule dropped for now (decided by me): the config can't say whether a port is in use (Et0/1,
       the live DTP trunk, looks like the unused Et0/3), and VLANs are only in the running-config in VTP
-      transparent/off mode. Needs show interfaces (connected/notconnect) and show vlan brief, each
-      with a sample and a parser (ParseShowVlanBrief). A parking VLAN could be a project setting, not guessed names.
+      transparent/off mode. Needs show interfaces (connected/notconnect) and show vlan, each
+      with a sample and a parser (ParseShowInterfaces, ParseShowVlan: both done 2026-12-07). A parking VLAN could be a project setting, not guessed names.
 - [ ] R5: DTP rule from show interfaces switchport (decided by me: the running-config doesn't print the default
   mode, and on routers or SVIs "no mode line" doesn't mean dynamic). dynamic auto/desirable = MEDIUM
   (switch spoofing). Trunk with negotiation on: LOW or nothing, not decided yet.
@@ -443,6 +452,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowInterfacesSwitchport, every switch port's "Key: Value" fields.
   ParseShowCdpNeighborsDetail, one CdpLink (a dataclass) per neighbor link, and cdp_enabled.
   ParseShowInterfaces, one Interface (a dataclass) per interface, with its error counters.
+  ParseShowVlan, one Vlan (a dataclass) per VLAN, from the first table.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

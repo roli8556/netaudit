@@ -26,6 +26,7 @@ READ_COMMANDS = frozenset(
         "show interfaces switchport",
         "show interfaces",
         "show cdp neighbors detail",
+        "show vlan",
     }
 )
 

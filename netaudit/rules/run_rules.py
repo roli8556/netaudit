@@ -10,6 +10,7 @@ from netaudit.parsers import (
     ParseShowInterfacesSwitchport,
     ParseShowRunningConfig,
     ParseShowVersion,
+    ParseShowVlan,
 )
 from netaudit.rules.rules_show_version import (
     check_config_register,
@@ -57,4 +58,7 @@ def run_rules(
     if "show cdp neighbors detail" in outputs:
         show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
         # No rules on it yet.
+    if "show vlan" in outputs:
+        show_vlan_facts = ParseShowVlan(outputs["show vlan"])
+        # No rules on it yet: the unused ports rule comes here (with show interfaces).
     return findings

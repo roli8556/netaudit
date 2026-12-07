@@ -10,6 +10,8 @@ from netaudit.parsers import (
     ParseShowInterfacesSwitchport,
     ParseShowRunningConfig,
     ParseShowVersion,
+    ParseShowVlan,
+    Vlan,
 )
 
 SAMPLES = Path(__file__).parent / "samples"
@@ -422,3 +424,66 @@ def test_interfaces_with_windows_line_endings() -> None:
     """\\r\\n line endings give the same interfaces."""
     windows = INTERFACES_BLOCKS.replace("\n", "\r\n")
     assert ParseShowInterfaces(windows).interfaces == ParseShowInterfaces(INTERFACES_BLOCKS).interfaces
+
+
+# Cisco's form for what the IOL sample doesn't show: a port list continued on the next line, a VLAN
+# without ports, other states, and a private VLAN table with rows that must not be read as VLANs.
+VLAN_TABLES = (
+    "\n"
+    "VLAN Name                             Status    Ports\n"
+    "---- -------------------------------- --------- -------------------------------\n"
+    "1    default                          active    Gi1/0/1, Gi1/0/2, Gi1/0/3, Gi1/0/4\n"
+    "                                                Gi1/0/5, Gi1/0/6\n"
+    "10   Sales_Floor_2                    active    \n"
+    "20   Old                              suspended Gi1/0/7\n"
+    "30   Shut                             act/lshut \n"
+    "\n"
+    "Primary Secondary Type              Ports\n"
+    "------- --------- ----------------- ------------------------------------------\n"
+    "100     101       isolated          Gi1/0/8\n"
+)
+
+
+def test_empty_vlan_output() -> None:
+    """No table, no VLANs."""
+    assert ParseShowVlan("").vlans == {}
+
+
+def test_vlan_reads_every_vlan_of_the_lab_switch() -> None:
+    """The IOL sample: VLAN 1 and 99 with two access ports each, 1002-1005 without ports."""
+    vlans = ParseShowVlan((SAMPLES / "show_vlan_iol_l2.txt").read_text(encoding="utf-8")).vlans
+    assert list(vlans) == [1, 99, 1002, 1003, 1004, 1005]
+    assert vlans[1] == Vlan(vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"])
+    assert vlans[99] == Vlan(vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"])
+    assert vlans[1002] == Vlan(vlan_id=1002, name="fddi-default", status="act/unsup", ports=[])
+
+
+def test_vlan_reads_a_port_list_continued_on_the_next_line() -> None:
+    """A line with an empty VLAN column adds its ports to the VLAN above."""
+    vlans = ParseShowVlan(VLAN_TABLES).vlans
+    assert vlans[1].ports == ["Gi1/0/1", "Gi1/0/2", "Gi1/0/3", "Gi1/0/4", "Gi1/0/5", "Gi1/0/6"]
+
+
+def test_vlan_reads_other_states_and_empty_port_lists() -> None:
+    """suspended and act/lshut, and a VLAN without access ports."""
+    vlans = ParseShowVlan(VLAN_TABLES).vlans
+    assert vlans[10].ports == []
+    assert vlans[20].status == "suspended"
+    assert vlans[20].ports == ["Gi1/0/7"]
+    assert vlans[30].status == "act/lshut"
+
+
+def test_vlan_reads_only_the_first_table() -> None:
+    """The private VLAN table also has 4 columns, but its rows aren't VLANs of the first table."""
+    assert list(ParseShowVlan(VLAN_TABLES).vlans) == [1, 10, 20, 30]
+
+
+def test_vlan_with_an_error_finds_nothing() -> None:
+    """Without a dash line there are no column positions, so nothing is read as a VLAN."""
+    assert ParseShowVlan("% Invalid input detected at '^' marker.\n").vlans == {}
+
+
+def test_vlan_with_windows_line_endings() -> None:
+    """\\r\\n line endings give the same VLANs."""
+    windows = VLAN_TABLES.replace("\n", "\r\n")
+    assert ParseShowVlan(windows).vlans == ParseShowVlan(VLAN_TABLES).vlans

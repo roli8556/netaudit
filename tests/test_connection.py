@@ -407,3 +407,13 @@ def test_show_interfaces_switchport_is_a_read_command() -> None:
 def test_show_cdp_neighbors_detail_is_a_read_command() -> None:
     """It only lists the neighbors CDP sees, so it may always be sent."""
     assert "show cdp neighbors detail" in READ_COMMANDS
+
+
+def test_show_interfaces_is_a_read_command() -> None:
+    """It only shows each interface's state, settings and counters, so it may always be sent."""
+    assert "show interfaces" in READ_COMMANDS
+
+
+def test_show_vlan_is_a_read_command() -> None:
+    """It only lists the VLANs and their access ports, so it may always be sent."""
+    assert "show vlan" in READ_COMMANDS

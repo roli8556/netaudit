@@ -88,11 +88,18 @@ class Scan:
 DEVICE_INFO_COMMANDS = ("show version",)  # what the device is. The comma makes it a tuple of one command
 INTERFACES_COMMANDS = ("show interfaces switchport", "show interfaces")  # each interface's settings and state
 NEIGHBORS_COMMANDS = ("show cdp neighbors detail",)  # the devices it sees on its ports
+SWITCHING_COMMANDS = ("show vlan",)  # VLANs, later spanning tree, VTP and EtherChannel
 # Below privilege 15 the device can leave parts out: rules must not report "passed" from it until the
 # privilege level is checked.
 RUNNING_CONFIG_COMMANDS = ("show running-config",)
 # Every topic, in the order collect runs them
-STATIC_SCAN_TOPICS = (DEVICE_INFO_COMMANDS, INTERFACES_COMMANDS, NEIGHBORS_COMMANDS, RUNNING_CONFIG_COMMANDS)
+STATIC_SCAN_TOPICS = (
+    DEVICE_INFO_COMMANDS,
+    INTERFACES_COMMANDS,
+    NEIGHBORS_COMMANDS,
+    SWITCHING_COMMANDS,
+    RUNNING_CONFIG_COMMANDS,
+)
 
 
 @dataclass(kw_only=True)
