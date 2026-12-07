@@ -84,7 +84,7 @@ Update this section in the commit of every step.
   scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
   stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 868 passed.
+  Expected: 871 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -158,6 +158,18 @@ Update this section in the commit of every step.
         VLAN, not a separate list). None = section not in the output (unknown), False = not listed,
         True = listed. Verified on SW1: "50-51,60" on the line after the dash line, no spaces, ranges
         used and expanded. A listed VLAN missing from the first table is skipped.
+        [x] show vlan, private VLANs (2026-12-07, decided by me to parse them): on Vlan, is_private_vlan
+        (None/False/True as for RSPAN), private_vlan_type ("primary", "isolated", "community",
+        "non-operational"), primary_vlan (a secondary's primary, None if none), private_vlan_ports (the
+        row's ports, on the secondary). Rows cut by the private table's own dash line.
+        Verified on SW1: a missing side is the word "none" ("none 103 community", "110 none primary": a
+        primary without secondaries gets a row), and a host port (Et0/3) is ONLY in this table, not in the
+        first table's ports. Samples: show_vlan_iol_l2.txt (RSPAN, no private VLANs) and
+        show_vlan_private_vlans_iol_l2.txt (private VLANs, empty RSPAN section).
+        Not verified on a device: promiscuous ports (probably on every row of their primary, so under each
+        secondary), ports on a row without a secondary (skipped), a port list continued on the next line.
+        SW1 is now in VTP transparent mode with private VLANs 100-103 and 110, Et0/3 a private VLAN host
+        port: matters for the "one state" recapture and the show vtp status sample.
   1. Went through advisories.py together (2026-12-03), understood. V5 is done (rule + wiring).
   2. V6a and V6b done: netaudit checks Cisco's advisory data at start and asks before downloading.
      V6c done: progress every 100 files. First real download done 2026-12-03, scan of the lab found 8 advisories
@@ -458,7 +470,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowInterfacesSwitchport, every switch port's "Key: Value" fields.
   ParseShowCdpNeighborsDetail, one CdpLink (a dataclass) per neighbor link, and cdp_enabled.
   ParseShowInterfaces, one Interface (a dataclass) per interface, with its error counters.
-  ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN).
+  ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN, private VLAN).
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

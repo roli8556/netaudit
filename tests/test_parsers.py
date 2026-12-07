@@ -457,22 +457,26 @@ def test_empty_vlan_output() -> None:
 
 def test_vlan_reads_every_vlan_of_the_lab_switch() -> None:
     """The IOL sample: VLAN 1 and 99 with two access ports each, 50, 51, 60 and 1002-1005 without ports,
-    every MTU 1500, VLANs 50, 51 and 60 are Remote SPAN."""
+    every MTU 1500, VLANs 50, 51 and 60 are Remote SPAN, no private VLANs."""
     vlans = ParseShowVlan((SAMPLES / "show_vlan_iol_l2.txt").read_text(encoding="utf-8")).vlans
     assert list(vlans) == [1, 50, 51, 60, 99, 1002, 1003, 1004, 1005]
     assert vlans[1] == Vlan(
-        vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"], mtu=1500, is_remote_span=False
+        vlan_id=1, name="default", status="active", ports=["Et0/1", "Et0/3"], mtu=1500, is_remote_span=False,
+        is_private_vlan=False,
     )
     assert vlans[50] == Vlan(
-        vlan_id=50, name="VLAN0050", status="active", ports=[], mtu=1500, is_remote_span=True
+        vlan_id=50, name="VLAN0050", status="active", ports=[], mtu=1500, is_remote_span=True,
+        is_private_vlan=False,
     )
     assert vlans[51].is_remote_span is True
     assert vlans[60].is_remote_span is True
     assert vlans[99] == Vlan(
-        vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"], mtu=1500, is_remote_span=False
+        vlan_id=99, name="MGMT", status="active", ports=["Et0/0", "Et0/2"], mtu=1500, is_remote_span=False,
+        is_private_vlan=False,
     )
     assert vlans[1002] == Vlan(
-        vlan_id=1002, name="fddi-default", status="act/unsup", ports=[], mtu=1500, is_remote_span=False
+        vlan_id=1002, name="fddi-default", status="act/unsup", ports=[], mtu=1500, is_remote_span=False,
+        is_private_vlan=False,
     )
 
 
@@ -580,3 +584,38 @@ def test_vlan_remote_span_rows_end_at_the_private_vlan_header() -> None:
     vlans = ParseShowVlan(output).vlans
     assert vlans[50].is_remote_span is True
     assert vlans[60].is_remote_span is False
+
+
+def test_vlan_reads_private_vlans_of_the_lab_switch() -> None:
+    """SW1 with private VLANs: 100 primary with isolated 101 (Et0/3) and community 102, community 103
+    without a primary, primary 110 without secondaries."""
+    vlans = ParseShowVlan((SAMPLES / "show_vlan_private_vlans_iol_l2.txt").read_text(encoding="utf-8")).vlans
+    assert (vlans[100].private_vlan_type, vlans[100].primary_vlan) == ("primary", None)
+    assert vlans[101] == Vlan(
+        vlan_id=101, name="VLAN0101", status="active", ports=[], mtu=1500, is_remote_span=False,
+        is_private_vlan=True, private_vlan_type="isolated", primary_vlan=100, private_vlan_ports=["Et0/3"],
+    )
+    assert (vlans[102].private_vlan_type, vlans[102].primary_vlan) == ("community", 100)
+    assert (vlans[103].private_vlan_type, vlans[103].primary_vlan) == ("community", None)
+    assert vlans[110].private_vlan_type == "primary"
+    assert vlans[1].is_private_vlan is False
+    assert vlans[1].ports == ["Et0/1"]  # Et0/3 is a private VLAN host port now, listed only in VLAN 101
+
+
+def test_vlan_without_a_private_vlan_section_is_unknown() -> None:
+    """Output cut off before the Primary Secondary section: is_private_vlan stays None, not False."""
+    assert ParseShowVlan(RSPAN_VLAN_TABLE).vlans[50].is_private_vlan is None
+
+
+def test_vlan_reads_a_non_operational_pair_and_a_continued_port_list() -> None:
+    """Cisco's format, not verified on a device: the non-operational type, a port list on two lines."""
+    output = RSPAN_VLAN_TABLE + (
+        "Primary Secondary Type              Ports\n"
+        "------- --------- ----------------- ------------------------------------------\n"
+        "50      60        non-operational   Gi1/0/1, Gi1/0/2,\n"
+        "                                    Gi1/0/3\n"
+    )
+    vlans = ParseShowVlan(output).vlans
+    assert vlans[60].private_vlan_type == "non-operational"
+    assert vlans[60].private_vlan_ports == ["Gi1/0/1", "Gi1/0/2", "Gi1/0/3"]
+    assert vlans[99].is_private_vlan is False

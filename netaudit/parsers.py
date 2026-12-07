@@ -303,27 +303,37 @@ class Vlan:
     # True = a Remote SPAN VLAN: it carries a copy of traffic to another switch. None = the Remote SPAN
     # section wasn't in the output (cut-off), so unknown: never read None as "not mirrored".
     is_remote_span: bool | None = None
+    # Private VLANs, from the Primary Secondary table. None = that section wasn't in the output (unknown).
+    is_private_vlan: bool | None = None  # False = the section is there and this VLAN isn't in it
+    private_vlan_type: str | None = None  # "primary", "isolated", "community", "non-operational"
+    primary_vlan: int | None = None  # a secondary's primary. None on a primary, or a secondary without one
+    private_vlan_ports: list[str] = field(default_factory=list)  # ports in the pair's row, on the secondary.
+    # A private VLAN host port is only listed here, never in ports (verified on SW1: Et0/3).
 
 
 class ParseShowVlan:
-    """The facts from 'show vlan': every VLAN with its name, status, access ports and MTU, and whether
-    it is a Remote SPAN VLAN.
+    """The facts from 'show vlan': every VLAN with its name, status, access ports and MTU, whether it is
+    a Remote SPAN VLAN, and its private VLAN role.
 
     The output has several sections, each starting with a header line. The header says which section
     the following lines belong to, so a row is only read inside a section this parser knows.
     In the first table (VLAN, Name, Status, Ports) the dash line under the header gives where each
     column starts, so a column is cut out by position. In the second table every value is one word.
+    The private VLAN table is cut by the positions of its own dash line.
     Not parsed: type, SAID, parent, ring, bridge, STP and translation columns (FDDI and Token Ring
-    leftovers), private VLANs."""
+    leftovers)."""
 
     def __init__(self, output: str) -> None:
         """Read every VLAN from the raw output of 'show vlan'. Never raises.
 
         vlans maps each VLAN number to its Vlan, {} if there is no table (an error, a router)."""
         self.vlans: dict[int, Vlan] = {}
-        section: str | None = None  # "vlans", "types", "rspan", or None (before the first header, or not read)
+        # "vlans", "types", "rspan", "private", or None (before the first header)
+        section: str | None = None
         column_starts: list[int] | None = None  # where VLAN, Name, Status and Ports start, from the dash line
         current_vlan: Vlan | None = None  # the VLAN a continued port list belongs to
+        private_column_starts: list[int] | None = None  # Primary, Secondary, Type, Ports, from its dash line
+        current_secondary: Vlan | None = None  # the secondary a continued private VLAN port list belongs to
         for line in output.splitlines():
             # A header line says which section the next lines belong to
             if line.startswith("VLAN Name"):
@@ -339,7 +349,10 @@ class ParseShowVlan:
                     vlan.is_remote_span = False
                 continue
             if line.startswith("Primary Secondary"):
-                section = None
+                section = "private"
+                # The section is there, so every VLAN not listed in it is known not to be a private VLAN
+                for vlan in self.vlans.values():
+                    vlan.is_private_vlan = False
                 continue
 
             if section == "vlans":
@@ -397,3 +410,43 @@ class ParseShowVlan:
                     for vlan_id in listed:
                         if vlan_id in self.vlans:  # a VLAN the first table didn't list is skipped, as for MTU
                             self.vlans[vlan_id].is_remote_span = True
+
+            elif section == "private":
+                # "------- --------- ----------------- -----": the same kind of dash line as the first table
+                if re.fullmatch(r"-+( +-+)+\s*", line):
+                    private_column_starts = []
+                    for dashes in re.finditer(r"-+", line):
+                        private_column_starts.append(dashes.start())
+                    continue
+                if private_column_starts is None or len(private_column_starts) != 4 or line.strip() == "":
+                    continue
+                # A row ends early when its Type or Ports column is empty ("110     none      primary"):
+                # slicing past the end of a string gives "", never an error
+                primary_text = line[:private_column_starts[1]].strip()
+                secondary_text = line[private_column_starts[1]:private_column_starts[2]].strip()
+                type_text = line[private_column_starts[2]:private_column_starts[3]].strip()
+                ports_text = line[private_column_starts[3]:]
+                if primary_text == "" and secondary_text == "":
+                    # A long port list continued (Cisco's format, not verified on a device)
+                    if current_secondary is None:
+                        continue
+                else:
+                    current_secondary = None
+                    # "none" = that side isn't there: a secondary without a primary, or the other way round
+                    if primary_text.isdigit() and int(primary_text) in self.vlans:
+                        primary = self.vlans[int(primary_text)]
+                        primary.is_private_vlan = True
+                        primary.private_vlan_type = "primary"
+                    if secondary_text.isdigit() and int(secondary_text) in self.vlans:
+                        current_secondary = self.vlans[int(secondary_text)]
+                        current_secondary.is_private_vlan = True
+                        current_secondary.private_vlan_type = type_text
+                        if primary_text.isdigit():
+                            current_secondary.primary_vlan = int(primary_text)
+                    if current_secondary is None:  # no secondary on this row: its ports have nowhere to go
+                        continue
+                # "Et0/3, Et0/4" -> ["Et0/3", "Et0/4"]
+                for port in ports_text.split(","):
+                    port = port.strip()
+                    if port != "":
+                        current_secondary.private_vlan_ports.append(port)
