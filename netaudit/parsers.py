@@ -208,7 +208,7 @@ class ParseShowCdpNeighborsDetail:
 
 # The counters ParseShowInterfaces reads: our name -> regex, group 1 is the number. A counter the device
 # doesn't print for an interface (an SVI has no collisions) is left out of its counters, never 0.
-INTERFACE_COUNTERS = {
+SHOW_INTERFACES_COUNTERS = {
     "input_errors": r"(\d+) input errors",
     "crc": r"(\d+) CRC",
     "frame": r"(\d+) frame",
@@ -239,7 +239,7 @@ class Interface:
     duplex: str | None  # "Full", "Half" or "Auto" (not negotiated yet)
     speed: str | None  # "1000Mb/s", "Auto-speed"
     media_type: str | None  # "10/100/1000BaseTX"
-    counters: dict[str, int] = field(default_factory=dict)  # INTERFACE_COUNTERS name -> number
+    counters: dict[str, int] = field(default_factory=dict)  # SHOW_INTERFACES_COUNTERS name -> number
 
 
 class ParseShowInterfaces:
@@ -284,7 +284,7 @@ class ParseShowInterfaces:
                 speed=duplex_line.group(2) if duplex_line else None,
                 media_type=duplex_line.group(3) if duplex_line else None,
             )
-            for counter, pattern in INTERFACE_COUNTERS.items():
+            for counter, pattern in SHOW_INTERFACES_COUNTERS.items():
                 found = re.search(pattern, block)
                 if found:
                     interface.counters[counter] = int(found.group(1))

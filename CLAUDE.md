@@ -138,7 +138,7 @@ Update this section in the commit of every step.
         "Ethernet0/1", "Vlan99") -> Interface (dataclass): status, protocol, port_state (the word in
         brackets: connected/notconnect/err-disabled/disabled, None on an SVI), description, ip_address, mtu,
         bandwidth_kbit, reliability (out of 255), duplex ("Full"/"Half"/"Auto"), speed, media_type, and
-        counters: dict from INTERFACE_COUNTERS (one regex per counter; a counter not printed is left out,
+        counters: dict from SHOW_INTERFACES_COUNTERS (one regex per counter; a counter not printed is left out,
         never 0). Not parsed: MAC, hardware, DLY, load, encapsulation, keepalive, flow control, ARP, last
         input/output, rates, packet/byte counts, broadcasts, babbles, deferred, carrier, buffers.
         Short names (switchport: Et0/1) vs long names (show interfaces, CDP: Ethernet0/1): converting
