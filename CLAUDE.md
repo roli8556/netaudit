@@ -95,7 +95,7 @@ Update this section in the commit of every step.
   0. NEXT SESSION, START HERE (planned and decided by me 2026-12-05): parsers first, rules after.
      Many parser classes now, then many rules that use them. The rule steps below (R4b, R5d) wait until then.
      a) I paste the output of all these from SW1 at once (after `terminal length 0`): show interfaces
-        switchport, show cdp neighbors detail, show vlan, show interfaces trunk,
+        switchport, show cdp neighbors detail, show vlan,
         show spanning-tree, show vtp status, show port-security, show interfaces, show etherchannel summary,
         show ip interface brief, show ip ssh, show inventory, show privilege, show lldp neighbors detail.
         A command IOL doesn't support (% Invalid input): parser from Cisco's documented format, marked in
@@ -103,7 +103,7 @@ Update this section in the commit of every step.
      b) Three changes first, each its own step (all decided by me):
         [x] A. Topics: one tuple per topic, all in STATIC_SCAN_TOPICS, which collect loops over (decided by me
            2026-12-05: no collect_<topic> method per topic, they were near-identical).
-           Device info (show version, show inventory, show privilege), interfaces (switchport, trunk,
+           Device info (show version, show inventory, show privilege), interfaces (switchport,
            show interfaces, show ip interface brief), neighbors (CDP, LLDP), switching (show vlan,
            spanning-tree, vtp status, etherchannel summary), security (port-security, ip ssh, later dhcp
            snooping and arp inspection). The other topics get their tuple with their first command, and the
@@ -115,7 +115,7 @@ Update this section in the commit of every step.
         [x] C. test_project.py test_run_scan_collects_from_every_host_and_saves_it builds its expected outputs
            from the command tuples, so a new command doesn't mean editing it (a new topic tuple does).
      c) Then one parser per step, in this order: CDP neighbors detail, show interfaces, show vlan,
-        interfaces trunk, spanning-tree, vtp status, port-security, etherchannel summary,
+        spanning-tree, vtp status, port-security, etherchannel summary,
         ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail. Each step: sanitized sample in
         tests/samples/ (no serials, MACs, real names or lab IPs), ParseShow<Command> parsing in __init__ (Claude
         writes the regex), tests, the command in READ_COMMANDS and its topic tuple, and an `if` block in
@@ -134,6 +134,10 @@ Update this section in the commit of every step.
         by Claude into tests/samples/. Recapture switchport, show interfaces, show vlan and STP in one state.
         show interfaces status dropped (decided by me 2026-12-07): show interfaces has the state, duplex,
         speed and type, and switchport the VLAN, so it would be a second source of the same facts.
+        show interfaces trunk dropped (decided by me 2026-12-07): mode, encapsulation, status, native VLAN
+        and allowed VLANs are in switchport, "allowed and active" = allowed + show vlan. Only "forwarding
+        and not pruned" is new (troubleshooting, not audit). Before checking a command, ask what it adds.
+        Known limit that then matters: switchport keeps only the first line of a wrapped VLAN list.
         [x] show interfaces (2026-12-07): ParseShowInterfaces.interfaces = name (long, as printed:
         "Ethernet0/1", "Vlan99") -> Interface (dataclass): status, protocol, port_state (the word in
         brackets: connected/notconnect/err-disabled/disabled, None on an SVI), description, ip_address, mtu,
