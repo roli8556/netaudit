@@ -191,6 +191,60 @@ def check_vty_telnet(host_ip: str, facts: ParseShowRunningConfig) -> list[Findin
     return findings
 
 
+def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """Vty lines that any address can log in to: no "access-class <acl> in", or one that names an ACL
+    not defined in the config (then IOS probably permits everyone: not verified on a device).
+
+    Checks every "line vty ..." section on its own, one MEDIUM finding each. A section with
+    "transport input none" is left out: nobody can log in there. Only the "in" direction counts, and
+    only IPv4 ("ipv6 access-class" doesn't restrict IPv4 logins)."""
+    findings = []
+    for section in facts.sections:
+        if not section.startswith("line vty"):
+            continue
+        lines = facts.sections[section]
+        if "transport input none" in lines:
+            continue  # no remote login on these lines at all
+        acl = None  # the ACL of "access-class <acl> in", None = the section has none
+        for line in lines:
+            words = line.split()
+            if len(words) >= 3 and words[0] == "access-class" and words[2] == "in":
+                acl = words[1]
+        if acl is None:
+            problem = f"{section} has no access-class: any address that can reach the device can try to log in."
+        else:
+            # Defined as a numbered ACL ("access-list 10 permit ...") or a named one ("ip access-list standard NAME")
+            acl_defined = False
+            for top_level_line in facts.sections:
+                if top_level_line.startswith(f"access-list {acl} "):
+                    acl_defined = True
+                if top_level_line in (f"ip access-list standard {acl}", f"ip access-list extended {acl}"):
+                    acl_defined = True
+            if acl_defined:
+                continue  # restricted: no finding
+            problem = (
+                f"{section} uses access-class {acl}, but ACL {acl} isn't defined: any address can try to log in."
+            )
+        findings.append(
+            Finding(
+                rule="vty-access-class",
+                host_ip=host_ip,
+                severity=Severity.MEDIUM,
+                problem=problem,
+                fix=(
+                    "Permit only the addresses you manage from, or you lock yourself out (netaudit's too).\n"
+                    "configure terminal\n"
+                    "ip access-list standard MGMT-ACCESS\n permit <management network> <wildcard mask>\nexit\n"
+                    f"{section}\n access-class MGMT-ACCESS in\nend\n"
+                    "copy running-config startup-config"
+                ),
+                where=section,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
 def check_running_config_complete(
     host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
 ) -> list[Finding]:
@@ -249,4 +303,5 @@ def run_running_config_rules(
     findings.extend(check_bpdu_guard_enabled(host_ip, facts))
     findings.extend(check_weak_password_storage(host_ip, facts))
     findings.extend(check_vty_telnet(host_ip, facts))
+    findings.extend(check_vty_access_class(host_ip, facts))
     return findings

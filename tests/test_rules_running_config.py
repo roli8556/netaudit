@@ -10,6 +10,7 @@ from netaudit.parsers import ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_running_config_complete,
+    check_vty_access_class,
     check_vty_telnet,
     check_weak_password_storage,
     run_running_config_rules,
@@ -295,4 +296,85 @@ def test_runner_at_level_15_runs_the_vty_telnet_rule() -> None:
     """Telnet on a vty in a complete config is found through the runner."""
     facts = ParseShowRunningConfig("line vty 0 4\n transport input telnet\nend\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
-    assert rules == ["vty-telnet"]
+    assert "vty-telnet" in rules  # vty-access-class too: this vty has no ACL
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 10 in\n",  # numbered
+        "ip access-list standard MGMT\n permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class MGMT in\n",
+        "ip access-list extended MGMT\n permit tcp 192.0.2.0 0.0.0.255 any eq 22\nline vty 0 4\n access-class MGMT in\n",
+        "ip access-list standard MGMT\n permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class MGMT in vrf-also\n",
+        "line vty 0 4\n transport input none\n",  # nobody can log in: nothing to restrict
+    ],
+)
+def test_vty_with_a_defined_access_class_is_no_finding(config: str) -> None:
+    """An inbound access-class naming an ACL that exists, or no remote login at all: nothing to report."""
+    assert check_vty_access_class("192.0.2.11", ParseShowRunningConfig(config)) == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "line vty 0 4\n login local\n",  # no access-class at all
+        "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 10 out\n",  # outgoing only
+        "ipv6 access-list MGMT6\n permit ipv6 any any\nline vty 0 4\n ipv6 access-class MGMT6 in\n",  # IPv6 only
+    ],
+)
+def test_vty_without_an_inbound_access_class_is_a_medium_finding(config: str) -> None:
+    """No inbound IPv4 access-class: any address can try to log in."""
+    findings = check_vty_access_class("192.0.2.11", ParseShowRunningConfig(config))
+    assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.MEDIUM)]
+    assert findings[0].rule == "vty-access-class"
+    assert "has no access-class" in findings[0].problem
+    assert "line vty 0 4\n access-class MGMT-ACCESS in\n" in findings[0].fix
+
+
+def test_vty_with_an_undefined_access_class_is_a_medium_finding() -> None:
+    """access-class 99 in, but no ACL 99 (only ACL 10): the line only looks protected."""
+    config = ParseShowRunningConfig(
+        "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 99 in\n"
+    )
+    findings = check_vty_access_class("192.0.2.11", config)
+    assert [finding.severity for finding in findings] == [Severity.MEDIUM]
+    assert "ACL 99 isn't defined" in findings[0].problem
+
+
+def test_access_list_number_must_match_exactly() -> None:
+    """ACL 100 is defined, the vty uses 10: "access-list 100 ..." must not count as ACL 10."""
+    config = ParseShowRunningConfig(
+        "access-list 100 permit tcp any any eq 22\nline vty 0 4\n access-class 10 in\n"
+    )
+    findings = check_vty_access_class("192.0.2.11", config)
+    assert "ACL 10 isn't defined" in findings[0].problem
+
+
+def test_each_vty_section_gets_its_own_access_class_finding() -> None:
+    """0 4 is restricted, 5 15 isn't: one finding, at 5 15."""
+    config = ParseShowRunningConfig(
+        "access-list 10 permit 192.0.2.0 0.0.0.255\n"
+        "line vty 0 4\n access-class 10 in\n"
+        "line vty 5 15\n login local\n"
+    )
+    findings = check_vty_access_class("192.0.2.11", config)
+    assert [finding.where for finding in findings] == ["line vty 5 15"]
+
+
+def test_console_line_is_not_checked_for_access_class() -> None:
+    """Only vty lines are remote logins: a console line is left out."""
+    assert check_vty_access_class("192.0.2.11", ParseShowRunningConfig("line con 0\n login local\n")) == []
+
+
+def test_lab_sample_vty_has_no_access_class() -> None:
+    """The sample's line vty 0 4 has no access-class: one finding, as on SW1."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    findings = check_vty_access_class("192.0.2.11", facts)
+    assert [finding.where for finding in findings] == ["line vty 0 4"]
+
+
+def test_runner_at_level_15_runs_the_vty_access_class_rule() -> None:
+    """A vty with SSH but no ACL in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("line vty 0 4\n transport input ssh\nend\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["vty-access-class"]

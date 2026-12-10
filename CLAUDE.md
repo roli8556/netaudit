@@ -131,7 +131,11 @@ Update this section in the commit of every step.
       secret for a user that has a password (the fix warns).
   [x] A3 vty-telnet (2026-12-10): each "line vty ..." section on its own: transport input with telnet or all
       HIGH, ssh or none nothing, no transport input line INFO (decided by me: the default differs by version).
-  [ ] A4 vty-access-class  [ ] A5 http-server
+  [x] A4 vty-access-class (2026-12-10): each "line vty ..." without "access-class <acl> in" MEDIUM, or with one
+      naming an ACL not defined (numbered "access-list N ..." or "ip access-list standard|extended NAME"),
+      also MEDIUM (decided by me; that IOS then permits everyone is not verified). transport input none: left
+      out. out and ipv6 access-class don't count. The defined-ACL search stays per vty section (decided by me).
+    [ ] A5 http-server
   [ ] A6 snmp-community  [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
@@ -142,7 +146,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 962 passed.
+  Expected: 976 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

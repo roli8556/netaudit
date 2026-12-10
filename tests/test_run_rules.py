@@ -123,12 +123,17 @@ def test_run_rules_runs_every_running_config_rule() -> None:
         "show running-config": (
             "enable password 7 0822455D0A16\n"
             "interface Ethernet0/2\n switchport mode access\n"
-            "line vty 0 4\n transport input telnet\n"
+            "line vty 0 4\n transport input telnet\n"  # Telnet, and no access-class
             "end\n"
         ),
     }
     findings = run_rules("192.0.2.11", outputs, None, NOW)
-    assert sorted(finding.rule for finding in findings) == ["bpdu-guard", "vty-telnet", "weak-password-storage"]
+    assert sorted(finding.rule for finding in findings) == [
+        "bpdu-guard",
+        "vty-access-class",
+        "vty-telnet",
+        "weak-password-storage",
+    ]
 
 
 def test_run_rules_with_only_show_interfaces_switchport_finds_nothing_yet() -> None:
