@@ -112,14 +112,15 @@ Update this section in the commit of every step.
   that isn't a whole config: a refusal by AAA command authorization, Netmiko stopping at a prompt-like line,
   anything unforeseen. Line 104's startswith("end") replaced by the exact match (it also dropped top-level
   lines beginning with "end").
-- v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
+- [ ] v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
   privilege_level) gives one INFO finding when the level isn't 15 (or unknown) or complete is False, and
   run_running_config_rules runs it first and every running-config rule only if it found nothing. run_rules
   reads the scan's own show privilege (not Host.privilege_level) and calls the runner. Old scans without show
-  privilege get the INFO finding (accepted).
+  privilege get the INFO finding (accepted). [x] Both functions written and tested (2026-12-10).
+  [ ] Wiring them into run_rules (and updating test_run_rules.py).
 - v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 909 passed.
+  Expected: 916 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

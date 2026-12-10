@@ -36,3 +36,62 @@ def check_bpdu_guard_enabled(host_ip: str, facts: ParseShowRunningConfig) -> lis
                         )
                     )
     return findings
+
+
+def check_running_config_complete(
+    host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
+) -> list[Finding]:
+    """Whether the running-config can be trusted to be complete. Rules that report a missing line must only
+    run when this returns []: on an incomplete config they would report lines that are really there.
+
+    privilege_level is from the same scan's show privilege, None = unknown (not collected, failed or
+    refused). Below 15, show running-config leaves out what the user may not configure. Returns one INFO
+    finding with the first reason found (privilege before cut-off), so the host doesn't look clean."""
+    if privilege_level is None:
+        problem = (
+            "The privilege level of netaudit's user is unknown (show privilege was not collected, failed or "
+            "was refused), so the running-config may be incomplete. Rules that look for missing lines were "
+            "not run."
+        )
+        fix = "Give netaudit's user privilege level 15 on this device, then scan again."
+        origin_command = "show privilege"
+    elif privilege_level < 15:
+        problem = (
+            f"netaudit's user has privilege level {privilege_level}: show running-config then leaves out "
+            "what that level may not configure. Rules that look for missing lines were not run."
+        )
+        fix = "Give netaudit's user privilege level 15 on this device, then scan again."
+        origin_command = "show privilege"
+    elif not facts.complete:
+        problem = (
+            "The running-config has no 'end' line: the device didn't send the whole config (it may have been "
+            "refused, e.g. by command authorization). Rules that look for missing lines were not run."
+        )
+        fix = "Check that netaudit's user may run show running-config, then scan again."
+        origin_command = "show running-config"
+    else:
+        return []
+    return [
+        Finding(
+            rule="running-config-complete",
+            host_ip=host_ip,
+            severity=Severity.INFO,
+            problem=problem,
+            fix=fix,
+            origin_command=origin_command,
+        )
+    ]
+
+
+def run_running_config_rules(
+    host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
+) -> list[Finding]:
+    """Run the guard, then every running-config rule. If the config can't be trusted to be complete,
+    returns only the guard's INFO finding: no rule runs. Every new running-config rule is added here,
+    below the guard, so it can't run on an incomplete config."""
+    problems = check_running_config_complete(host_ip, facts, privilege_level)
+    if problems:  # a non-empty list is true
+        return problems
+    findings = []
+    findings.extend(check_bpdu_guard_enabled(host_ip, facts))
+    return findings

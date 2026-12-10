@@ -7,7 +7,11 @@ import pytest
 
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowRunningConfig
-from netaudit.rules.rules_running_config import check_bpdu_guard_enabled
+from netaudit.rules.rules_running_config import (
+    check_bpdu_guard_enabled,
+    check_running_config_complete,
+    run_running_config_rules,
+)
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -68,3 +72,41 @@ def test_each_access_port_without_bpdu_guard_is_its_own_finding() -> None:
         "BPDU Guard is not enabled on access port Ethernet0/0.",
         "BPDU Guard is not enabled on access port Ethernet0/2.",
     ]
+
+
+def test_complete_config_at_level_15_is_no_finding() -> None:
+    """The sample, at 15: nothing in the way, so the config rules can run."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    assert check_running_config_complete("192.0.2.11", facts, 15) == []
+
+
+@pytest.mark.parametrize("level, command", [(None, "show privilege"), (1, "show privilege"), (14, "show privilege")])
+def test_unknown_or_low_privilege_is_one_info_finding(level: int | None, command: str) -> None:
+    """Unknown, or below 15: one INFO finding, also when the config itself is complete."""
+    facts = ParseShowRunningConfig("hostname Switch\nend\n")
+    findings = check_running_config_complete("192.0.2.11", facts, level)
+    assert len(findings) == 1
+    assert findings[0].severity == Severity.INFO
+    assert findings[0].origin_command == command
+
+
+def test_incomplete_config_at_level_15_is_one_info_finding() -> None:
+    """Level 15 but no "end" line: the device didn't send the whole config."""
+    facts = ParseShowRunningConfig("hostname Switch\n")
+    findings = check_running_config_complete("192.0.2.11", facts, 15)
+    assert [finding.origin_command for finding in findings] == ["show running-config"]
+
+
+def test_runner_at_level_15_runs_the_config_rules() -> None:
+    """The sample's access ports without BPDU guard are found."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert "bpdu-guard" in rules
+    assert "running-config-complete" not in rules
+
+
+def test_runner_below_15_returns_only_the_guard() -> None:
+    """The same config at level 1: no config rule runs, only the guard's finding."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 1)]
+    assert rules == ["running-config-complete"]
