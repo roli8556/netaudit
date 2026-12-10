@@ -100,11 +100,12 @@ Update this section in the commit of every step.
   Sample made up from Cisco's documented format (decided by me: no lab capture needed for one line).
   Not verified on a device: the "% Invalid input" refusal at level 0.
 - [x] v1 step 2 (2026-12-10): check_connectivity reads each host's hostname (show version) and privilege
-  level (show privilege) after the login, so Show hosts has them without a scan (decided by me). New or
-  changed values are collected in the loop and only set on the Hosts after it (set_host_key saves mid-loop
-  and would write them early), then _save_device_info saves hosts.enc once (decided by me), puts the old
-  values back if that fails, and logs each change (HOST INFO, with the old value). No valid value (none
-  printed, refused, invalid) keeps the stored one. Logged in but a command failed (CommandFailed): the host
+  level (show privilege) after the login, so Show hosts has them without a scan (decided by me). A new or
+  changed value is logged (HOST INFO, with the old value: logged before it is set) and set on the Host in the
+  loop, and hosts.enc is saved once after all hosts (decided by me). A failed save is NOT undone (decided by
+  me): the values were just read from the device, so the old ones would be stale. The first save in Project
+  without an undo, on purpose: device facts, not user changes. No valid value (none printed, refused,
+  invalid) keeps the stored one. Logged in but a command failed (CommandFailed): the host
   is not OK, with a WARNING. Cost: two read-only commands per device on every load and add host.
 - v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.

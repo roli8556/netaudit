@@ -1109,10 +1109,10 @@ def test_check_connectivity_failed_command_is_not_ok(created: Project, host: Hos
     assert created.log.entries[-1].level == LogLevel.WARNING
 
 
-def test_check_connectivity_failed_save_puts_the_old_values_back(
+def test_check_connectivity_failed_save_keeps_the_new_values(
     created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """hosts.enc can't be written: the error goes up, and memory still matches the file."""
+    """hosts.enc can't be written: the error goes up, and the values just read stay in memory."""
     created.add_host(host)
     host.hostname = "SW1"
     fake_devices.hostnames = {"192.0.2.11": "CORE-SW1"}
@@ -1124,7 +1124,7 @@ def test_check_connectivity_failed_save_puts_the_old_values_back(
     monkeypatch.setattr(created, "save_hosts", failing_save)
     with pytest.raises(PermissionError):
         created.check_connectivity(None)
-    assert (host.hostname, host.privilege_level) == ("SW1", None)
+    assert (host.hostname, host.privilege_level) == ("CORE-SW1", 15)
 
 
 def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) -> None:
