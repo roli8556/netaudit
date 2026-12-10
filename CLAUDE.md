@@ -119,9 +119,20 @@ Update this section in the commit of every step.
   privilege get the INFO finding (accepted). [x] Both functions written and tested (2026-12-10).
   [x] Wired into run_rules (2026-12-10): the show privilege block moved above the running-config block.
   A new running-config rule goes in run_running_config_rules, below the guard, never in run_rules.
-- v1 next: more rules (which ones decided when we get there), then the report.
+- v1 rules (decided by me 2026-12-10), one step each, in this order. Running-config rules in
+  rules_running_config.py, below the guard in run_running_config_rules:
+  [x] A1 bpdu-guard fix (R4b, 2026-12-10): protected = own "spanning-tree bpduguard enable", or the global
+      "portfast [edge] bpduguard default" on a port with PortFast (own "portfast [edge]" or global "portfast
+      [edge] default"). The port's "bpduguard disable" / "portfast disable" turn the global off (not verified).
+  [ ] A2 weak-password-storage  [ ] A3 vty-telnet  [ ] A4 vty-access-class  [ ] A5 http-server
+  [ ] A6 snmp-community  [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
+  show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
+  decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
+  (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
+  Findings never quote a password, hash or SNMP community.
+- v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 919 passed.
+  Expected: 928 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -247,7 +258,7 @@ Update this section in the commit of every step.
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
      Next: show running-config (R below). R1, R2, R3 and R4a done. Then R5 (DTP, from show interfaces
      switchport): R5a done, needs a real sample from SW1. Still open:
-     R4b the global portfast bpduguard default.
+     R4b the global portfast bpduguard default: done as v1 A1.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
