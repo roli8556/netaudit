@@ -912,6 +912,8 @@ class FakeDevices:
     failing: set[str] = set()  # IPs whose login fails
     keys: dict[str, str] = {}  # IP -> the key text that device sends
     failing_commands: set[str] = set()  # IPs where every command times out
+    hostnames: dict[str, str] = {}  # IP -> the name that device prints in show version
+    privilege_levels: dict[str, int] = {}  # IP -> the level that device prints in show privilege
 
     def __init__(self, host_key_policy: Any, **netmiko_args: Any) -> None:
         """Offer the device's key to the policy, then fail or succeed."""
@@ -925,9 +927,14 @@ class FakeDevices:
         self.ip = ip
 
     def send_command(self, command: str) -> str:
-        """Answer with made-up output, or time out on a device in failing_commands."""
+        """Answer with made-up output, or time out on a device in failing_commands.
+        show version and show privilege print the device's name and level if it has one in the tables."""
         if self.ip in self.failing_commands:
             raise ReadTimeout("Pattern not detected")
+        if command == "show version" and self.ip in self.hostnames:
+            return f"{self.hostnames[self.ip]} uptime is 1 minute\n"
+        if command == "show privilege" and self.ip in self.privilege_levels:
+            return f"Current privilege level is {self.privilege_levels[self.ip]}\n"
         return f"output of {command} on {self.ip}"
 
     def disconnect(self) -> None:
@@ -940,6 +947,8 @@ def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
     monkeypatch.setattr(FakeDevices, "failing", set())
     monkeypatch.setattr(FakeDevices, "keys", {})
     monkeypatch.setattr(FakeDevices, "failing_commands", set())
+    monkeypatch.setattr(FakeDevices, "hostnames", {})
+    monkeypatch.setattr(FakeDevices, "privilege_levels", {})
     monkeypatch.setattr(connection_module, "NetauditSSH", FakeDevices)
     return FakeDevices
 
@@ -1002,6 +1011,120 @@ def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devi
     created.connectivity = {"192.0.2.99": None}
     created.check_connectivity(None)
     assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_check_connectivity_stores_the_hostname_and_level(created: Project, host: Host, fake_devices: Any) -> None:
+    """Name and level are on the host, in hosts.enc, and logged as new."""
+    created.add_host(host)
+    fake_devices.hostnames = {"192.0.2.11": "SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+    created.check_connectivity(None)
+    assert host.hostname == "SW1"
+    assert host.privilege_level == 15
+    loaded = Project.load(created.path, PROJECT_PASSWORD).hosts[0]
+    assert (loaded.hostname, loaded.privilege_level) == ("SW1", 15)
+    messages = [entry.message for entry in created.log.entries[-2:]]
+    assert messages == [
+        "Hostname of 192.0.2.11 is SW1 (was not read yet)",
+        "Privilege level of 192.0.2.11 is 15 (was not read yet)",
+    ]
+
+
+def test_check_connectivity_saves_the_hosts_once(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hosts with a new name and level each: one save."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    fake_devices.hostnames = {"192.0.2.11": "SW1", "192.0.2.12": "SW2"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15, "192.0.2.12": 1}
+    saves = []
+    monkeypatch.setattr(created, "save_hosts", lambda: saves.append(1))
+    created.check_connectivity(None)
+    assert len(saves) == 1
+
+
+def test_check_connectivity_same_values_save_and_log_nothing(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name and level the host already has: no save, no log line."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+    saves = []
+    monkeypatch.setattr(created, "save_hosts", lambda: saves.append(1))
+    entries_before = len(created.log.entries)
+    created.check_connectivity(None)
+    assert saves == []
+    assert len(created.log.entries) == entries_before
+
+
+def test_check_connectivity_logs_a_change(created: Project, host: Host, fake_devices: Any) -> None:
+    """A device renamed, and its user's level lowered, since the last check: new values, old ones in the log."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "CORE-SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 1}
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("CORE-SW1", 1)
+    messages = [entry.message for entry in created.log.entries[-2:]]
+    assert messages == [
+        "Hostname of 192.0.2.11 is CORE-SW1 (was SW1)",
+        "Privilege level of 192.0.2.11 is 1 (was 15)",
+    ]
+
+
+def test_check_connectivity_keeps_the_values_without_valid_ones(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """A name starting with a digit and a level of 16 aren't valid: the stored values stay."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "1SW"}
+    fake_devices.privilege_levels = {"192.0.2.11": 16}
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("SW1", 15)
+    assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_check_connectivity_without_output_keeps_the_values(created: Project, host: Host, fake_devices: Any) -> None:
+    """Output without the lines (e.g. show privilege refused at level 0): unknown, so the stored values stay."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("SW1", 15)
+
+
+def test_check_connectivity_failed_command_is_not_ok(created: Project, host: Host, fake_devices: Any) -> None:
+    """Logged in, but show version timed out: the host isn't OK, with the reason and a WARNING."""
+    created.add_host(host)
+    fake_devices.failing_commands = {"192.0.2.11"}
+    created.check_connectivity(None)
+    assert created.connectivity["192.0.2.11"] is not None
+    assert created.log.entries[-1].level == LogLevel.WARNING
+
+
+def test_check_connectivity_failed_save_puts_the_old_values_back(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hosts.enc can't be written: the error goes up, and memory still matches the file."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    fake_devices.hostnames = {"192.0.2.11": "CORE-SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+
+    def failing_save() -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(created, "save_hosts", failing_save)
+    with pytest.raises(PermissionError):
+        created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("SW1", None)
 
 
 def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) -> None:

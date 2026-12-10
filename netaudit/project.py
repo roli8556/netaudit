@@ -10,6 +10,7 @@ from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Co
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
+from netaudit.parsers import ParseShowPrivilege, ParseShowVersion
 from netaudit.scans.scans import SCAN_TYPES, Scan
 
 
@@ -201,14 +202,23 @@ class Project:
         )
 
     def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> None:
-        """Log in to every host, one at a time, and close again.
+        """Log in to every host, one at a time, read its hostname and privilege level, and close again.
 
-        self.connectivity then holds each host's IP with None if logging in worked, else why it failed.
+        self.connectivity then holds each host's IP with None if logging in and both commands worked, else
+        why it failed.
 
         confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
         on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
-        in the log with the reason."""
+        in the log with the reason.
+
+        The hostname comes from show version, the level from show privilege. New or changed values are set
+        on the Hosts after all hosts are checked, and saved once (see _save_device_info). A device that
+        gives no valid value keeps the one stored before."""
         self.connectivity = {}  # start fresh: only the hosts there are now
+        # IP -> the value the device gave, only where it differs from the stored one. Not set on the Host
+        # yet: set_host_key saves the hosts, and would write a value before the final save decides.
+        new_hostnames: dict[str, str] = {}
+        new_privilege_levels: dict[str, int] = {}
         for host in self.hosts:
             try:
                 with Connection(
@@ -220,10 +230,57 @@ class Project:
                 ) as connection:  # logging in is the test
                     if connection.new_host_public_key is not None:
                         self.set_host_key(host.ip, connection.new_host_public_key)
+                    # Both parsers keep only a valid value (device text), else None
+                    hostname = ParseShowVersion(connection.run("show version")).hostname
+                    if hostname is not None and hostname != host.hostname:
+                        new_hostnames[host.ip] = hostname
+                    level = ParseShowPrivilege(connection.run("show privilege")).level
+                    if level is not None and level != host.privilege_level:
+                        new_privilege_levels[host.ip] = level
                 self.connectivity[host.ip] = None
             except ConnectFailed as error:
                 self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+            except CommandFailed as error:  # logged in, but a command failed: a scan would fail the same way
+                self.connectivity[host.ip] = str(error)
+                self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+        self._save_device_info(new_hostnames, new_privilege_levels)
+
+    def _save_device_info(self, new_hostnames: dict[str, str], new_privilege_levels: dict[str, int]) -> None:
+        """Set the new hostnames and privilege levels (IP -> value) on their Hosts, save the hosts once, and
+        log each change. Nothing new: nothing is saved or logged.
+
+        The values were already checked by the parsers, with the same rules as Host.__post_init__ (which
+        doesn't run when a field is assigned). If saving fails, the old values are put back, so memory and
+        file still match, and the OSError goes up."""
+        if not new_hostnames and not new_privilege_levels:
+            return  # nothing changed: nothing to save
+        # IP -> (hostname, privilege_level) before, for every host that changes, to put back if saving fails
+        old_values: dict[str, tuple[str | None, int | None]] = {}
+        for host in self.hosts:
+            if host.ip in new_hostnames or host.ip in new_privilege_levels:
+                old_values[host.ip] = (host.hostname, host.privilege_level)
+                if host.ip in new_hostnames:
+                    host.hostname = new_hostnames[host.ip]
+                if host.ip in new_privilege_levels:
+                    host.privilege_level = new_privilege_levels[host.ip]
+        try:
+            self.save_hosts()
+        except OSError:
+            for host in self.hosts:
+                if host.ip in old_values:
+                    host.hostname, host.privilege_level = old_values[host.ip]
+            raise
+        for ip in old_values:
+            old_hostname, old_level = old_values[ip]
+            if ip in new_hostnames:
+                was = old_hostname if old_hostname is not None else "not read yet"
+                message = f"Hostname of {ip} is {new_hostnames[ip]} (was {was})"
+                self.log.write(LogEntry(message, LogCategory.HOST, LogLevel.INFO), self.enc_handler)
+            if ip in new_privilege_levels:
+                was = str(old_level) if old_level is not None else "not read yet"
+                message = f"Privilege level of {ip} is {new_privilege_levels[ip]} (was {was})"
+                self.log.write(LogEntry(message, LogCategory.HOST, LogLevel.INFO), self.enc_handler)
 
     def run_scan(self, scan: Scan) -> Scan:
         """Run scan.collect on each host that logged in at the last check_connectivity, save the scan, and return it.

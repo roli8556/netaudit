@@ -99,9 +99,16 @@ Update this section in the commit of every step.
   version, facts created in run_rules (no rule yet: the "running-config incomplete" guard comes later).
   Sample made up from Cisco's documented format (decided by me: no lab capture needed for one line).
   Not verified on a device: the "% Invalid input" refusal at level 0.
+- [x] v1 step 2 (2026-12-10): check_connectivity reads each host's hostname (show version) and privilege
+  level (show privilege) after the login, so Show hosts has them without a scan (decided by me). New or
+  changed values are collected in the loop and only set on the Hosts after it (set_host_key saves mid-loop
+  and would write them early), then _save_device_info saves hosts.enc once (decided by me), puts the old
+  values back if that fails, and logs each change (HOST INFO, with the old value). No valid value (none
+  printed, refused, invalid) keeps the stored one. Logged in but a command failed (CommandFailed): the host
+  is not OK, with a WARNING. Cost: two read-only commands per device on every load and add host.
 - v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 896 passed.
+  Expected: 904 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -455,7 +462,8 @@ Update this section in the commit of every step.
   [x] S8b3: show hosts gets a Connected column: OK, the reason, or not checked.
   [x] S8c1: `Project.run_static_scan(hosts)`, one try with two excepts (ConnectFailed, CommandFailed).
   [x] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
-- [ ] Later: hostname from the prompt. Privilege level: parsed from `show privilege` (v1 step 1), not stored on Host.
+- [x] Hostname and privilege level read by check_connectivity (v1 step 2), from show version and show privilege,
+  not from the prompt.
 
 ### Milestone 1, encrypted projects (done)
 Goal: start netaudit, create or load an encrypted project from a menu, add and show hosts.
