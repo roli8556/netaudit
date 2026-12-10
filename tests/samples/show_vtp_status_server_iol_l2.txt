@@ -1,0 +1,17 @@
+VTP Version capable             : 1 to 3
+VTP version running             : 1
+VTP Domain Name                 : 
+VTP Pruning Mode                : Disabled (Operationally Disabled)
+VTP Traps Generation            : Disabled
+Device ID                       : 0000.0080.0200
+Configuration last modified by 0.0.0.0 at 11-17-26 10:48:23
+Local updater ID is 192.0.2.12 on interface Vl99 (lowest numbered VLAN interface found)
+
+Feature VLAN:
+--------------
+VTP Operating Mode                : Server
+Maximum VLANs supported locally   : 1005
+Number of existing VLANs          : 6
+Configuration Revision            : 1
+MD5 digest                        : 0x5D 0x56 0x77 0xF6 0x5C 0x1E 0xED 0xEE
+                                    0x52 0xFE 0xEB 0xCF 0x87 0xC0 0x21 0x07

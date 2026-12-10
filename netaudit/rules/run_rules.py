@@ -1,0 +1,72 @@
+"""run_rules: parses one host's outputs and runs every rule that has the facts it needs."""
+
+from datetime import datetime
+
+from netaudit.advisories import Advisory
+from netaudit.findings import Finding
+from netaudit.parsers import (
+    ParseShowCdpNeighborsDetail,
+    ParseShowInterfaces,
+    ParseShowInterfacesSwitchport,
+    ParseShowRunningConfig,
+    ParseShowSpanningTree,
+    ParseShowVersion,
+    ParseShowVlan,
+    ParseShowVtpStatus,
+)
+from netaudit.rules.rules_show_version import (
+    check_config_register,
+    check_known_vulnerabilities,
+    check_password_recovery,
+    check_reload_reason,
+    check_software_age,
+    check_uptime,
+)
+from netaudit.rules.rules_running_config import (
+    check_bpdu_guard_enabled
+)
+
+def run_rules(
+    host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None, now: datetime
+) -> list[Finding]:
+    """Parse one host's outputs and run every rule that has the facts it needs. Returns all the findings.
+    Runs all the rule check functions
+    outputs maps a command to the device's raw output; failed commands must already be left out.
+    advisories comes from load_index, loaded once by the caller for all hosts. None = no advisory data
+    downloaded yet: then check_known_vulnerabilities doesn't run.
+    now is the time rules compare dates with (StaticScan.check gives datetime.now(), tests a fixed one)."""
+    findings = []
+    # One block per command: a rule only runs when its command's output is really there. Never
+    # outputs.get(command, ""): a missing command would give empty facts, the rules would find nothing,
+    # and the host would look clean although it was never checked.
+    if "show version" in outputs:
+        show_version_facts = ParseShowVersion(outputs["show version"])
+        findings.extend(check_config_register(host_ip, show_version_facts))
+        findings.extend(check_uptime(host_ip, show_version_facts))
+        findings.extend(check_software_age(host_ip, show_version_facts, now))
+        findings.extend(check_password_recovery(host_ip, show_version_facts))
+        findings.extend(check_reload_reason(host_ip, show_version_facts))
+        if advisories is not None:
+            findings.extend(check_known_vulnerabilities(host_ip, show_version_facts, advisories))
+    if "show running-config" in outputs:
+        running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
+        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
+    if "show interfaces switchport" in outputs:
+        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
+        # No rules on it yet: check_dtp (R5d) comes here.
+    if "show interfaces" in outputs:
+        show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
+        # No rules on it yet.
+    if "show cdp neighbors detail" in outputs:
+        show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
+        # No rules on it yet.
+    if "show vlan" in outputs:
+        show_vlan_facts = ParseShowVlan(outputs["show vlan"])
+        # No rules on it yet: the unused ports rule comes here (with show interfaces).
+    if "show spanning-tree" in outputs:
+        show_spanning_tree_facts = ParseShowSpanningTree(outputs["show spanning-tree"])
+        # No rules on it yet.
+    if "show vtp status" in outputs:
+        show_vtp_status_facts = ParseShowVtpStatus(outputs["show vtp status"])
+        # No rules on it yet.
+    return findings

@@ -10,7 +10,7 @@ from netaudit.advisories import ADVISORIES_FOLDER, check_advisories, load_index,
 from netaudit.host import Host
 from netaudit.log import LogEntry, LogFilter, LogLevel, LogCategory
 from netaudit.project import Project, ProjectConfig, ProjectIssue
-from netaudit.scans.scans import StaticScan
+from netaudit.scans.scans import Scan, StaticScan
 
 # A new project's password must be at least this long. There is no recovery, so it can't be changed later either.
 MIN_PASSWORD_LENGTH = 12
@@ -125,7 +125,10 @@ class Menu:
             # Caught here, not in run, so an error keeps the user in the project menu with the project open
             try:
                 if choice == "1":
-                    self.show_hosts()
+                    ips = []
+                    for host in self.project.hosts:
+                        ips.append(host.ip)
+                    self.show_hosts(ips)
                 elif choice == "2":
                     self.add_host_menu()
                 elif choice == "3":
@@ -141,17 +144,26 @@ class Menu:
             except (ValueError, OSError) as error:
                 print(f"Error: {error}", file=sys.stderr)
 
-    def show_hosts(self) -> None:
-        """Print the open project's hosts as a table, numbered from 1 in list order.
+    def show_hosts(self, ips: list[str]) -> None:
+        """Print a table row per IP, numbered from 1 in list order.
 
-        The numbers are only for this list (remove host asks for one), they aren't stored.
-        Passwords are never shown, only whether there is an enable password."""
+        An IP of a host in the project shows that host's details and connectivity. An IP that isn't (e.g. a host
+        removed since a scan) shows "-" and "not in the project". The numbers are only for this list (choose_host
+        asks for one), they aren't stored. Passwords are never shown, only whether there is an enable password."""
         print()
-        if not self.project.hosts:
+        if not ips:
             print("No hosts yet.")
             return
         print(f"{'#':<4}{'IP':<17}{'Username':<17}{'Hostname':<17}{'Privilege':<11}{'Enable password':<17}Connected")
-        for number, host in enumerate(self.project.hosts, start=1):
+        for number, ip in enumerate(ips, start=1):
+            host = None
+            for project_host in self.project.hosts:
+                if project_host.ip == ip:
+                    host = project_host
+                    break  # no two hosts share an IP
+            if host is None:
+                print(f"{number:<4}{ip:<17}{'-':<17}{'-':<17}{'-':<11}{'-':<17}not in the project")
+                continue
             # None means not read from the device yet. The hostname is device text, but Host only accepts valid ones.
             hostname = host.hostname if host.hostname is not None else "-"
             level = str(host.privilege_level) if host.privilege_level is not None else "-"
@@ -172,32 +184,82 @@ class Menu:
             print()
             print("Scan")
             print("  1. Static scan")
+            print("  C. Check Scan")
             print("  q. Back")
             choice = self.ask("Choose: ")
+            choice = choice.lower()
             if choice == "1":
-                self.static_scan_menu()
-            elif choice.lower() == "q":
+                self.run_scan_menu(StaticScan())
+            elif choice == "c":
+                self.run_check_scan_menu()
+            elif choice == "q":
                 return
             else:
-                print("Please type 1 or q.", file=sys.stderr)
+                print("Please type 1, c or q.", file=sys.stderr)
 
-    def static_scan_menu(self) -> None:
-        """Run a static scan of the hosts that logged in at the last connectivity check, and print its summary.
+    def run_check_scan_menu(self) -> None:
+        """Show the project's scans, ask for the number of one, then whether to check all its hosts or one,
+        check it and print its findings.
 
-        Raises OSError if the scan can't be saved, and ValueError if index.json is damaged (project_menu
-        shows both)."""
+        The list is project.scans: the scans loaded with the project plus those made since. For one host, every IP
+        in the scan can be picked, also one removed from the project since. A host the scan couldn't connect to
+        isn't checked (no data): the menu says so. q goes back. Raises ValueError for a number that isn't in a
+        list, an answer that isn't a or o, or a damaged index.json, and OSError if index.json can't be read
+        (project_menu shows both)."""
+        if not self.project.scans:
+            print("No scans stored on disk.")
+            return
+        for number, scan in enumerate(self.project.scans, start=1):
+            print(f"  {number}. {scan.performed_at:%Y-%m-%d %H:%M:%S}: {scan.summary()}")
+        answer = self.ask("Number of the scan to check (q to go back): ")
+        if answer.lower() == "q":
+            return
+        # isascii first: isdigit alone would accept ², which int() refuses
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(self.project.scans):
+            raise ValueError(f"{answer!r} is not a scan number from 1 to {len(self.project.scans)}")
+        scan = self.project.scans[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
+        host_ip = None  # None = every host in the scan
+        which = input("Check all hosts or one? [A/o]: ").strip().lower()
+        if which not in ("", "a", "o"):
+            raise ValueError(f"{which!r} is not a or o")
+        if which == "o":
+            ips = sorted(scan.get_host_ips())  # a set has no order: sorted gives the same numbers every time
+            if not ips:
+                print("This scan has no hosts.")
+                return
+            host_ip = self.choose_host(ips)
+            if host_ip is None:  # q
+                return
+            if host_ip in scan.errors:  # nothing was collected, so "No findings." would look like a clean host
+                reason = make_printable(scan.errors[host_ip])  # the reason can hold device text
+                print(f"{host_ip} couldn't be connected to during this scan, so there is nothing to check: {reason}")
+                return
+        self.project.check_scan(scan, host_ip)
+        if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
+            print("No advisory data yet: known vulnerabilities were not checked.")
+        self.print_findings(scan)
+
+    def run_scan_menu(self, scan: Scan) -> None:
+        """Run scan on the hosts that logged in at the last connectivity check and print its summary.
+
+        Then ask whether to check it now: yes checks it (logged) and prints the findings, anything else
+        leaves it unchecked (it can be checked later). Raises OSError if the scan can't be saved, and
+        ValueError if index.json is damaged (project_menu shows both)."""
         if None not in self.project.connectivity.values():  # None = a host that logged in
             print()
             print("No connected hosts to scan.")
             return
-        scan = self.project.run_static_scan()
+        self.project.run_scan(scan)  # fills scan in place, so the returned object isn't needed here
         print(scan.summary())
-        scan.check()  # TEMPORARY: until run_static_scan calls check() itself (F5b)
+        answer = input("Check it for problems now? [y/N]: ").strip().lower()
+        if answer != "y":
+            return
+        self.project.check_scan(scan)
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)  # TEMPORARY: to see the findings while testing in the lab
 
-    def print_findings(self, scan: StaticScan) -> None:
+    def print_findings(self, scan: Scan) -> None:
         """TEMPORARY, for testing in the lab: print every field of every finding in the scan. Remove later.
 
         Each line is made printable: a finding can hold device text (where, later)."""
@@ -401,33 +463,43 @@ class Menu:
         if reason is not None:
             print(reason, file=sys.stderr)  # e.g. "Could not connect to 192.0.2.20: Authentication to device failed."
 
+    def choose_host(self, ips: list[str]) -> str | None:
+        """Show the IPs with show_hosts and ask for the number of one. Return that IP, or None for q.
+
+        The caller checks first that ips isn't empty. Raises ValueError for a number that isn't in the list."""
+        self.show_hosts(ips)
+        answer = self.ask("Number of the host (q to go back): ")
+        if answer.lower() == "q":
+            return None
+        # isascii first: isdigit alone would accept ², which int() refuses
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(ips):
+            raise ValueError(f"{answer!r} is not a host number from 1 to {len(ips)}")
+        return ips[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
+
     def remove_host_menu(self) -> None:
         """Show the hosts, ask for the number of one, confirm, and remove it from the open project.
 
         q goes back and Enter or n at the confirmation keeps the host. Raises ValueError for a
         number that isn't in the list or an answer that isn't y or n, and OSError if hosts.enc
         can't be saved. Nothing is removed then."""
-        hosts = self.project.hosts
-        if not hosts:
+        if not self.project.hosts:
             print()
             print("No hosts to remove.")
             return
-        self.show_hosts()
-        answer = self.ask("Number of the host to remove (q to go back): ")
-        if answer.lower() == "q":
+        ips = []
+        for host in self.project.hosts:
+            ips.append(host.ip)
+        ip = self.choose_host(ips)
+        if ip is None:  # q
             return
-        # isascii first: isdigit alone would accept ², which int() refuses
-        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(hosts):
-            raise ValueError(f"{answer!r} is not a host number from 1 to {len(hosts)}")
-        host = hosts[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
-        confirm = input(f"Remove {host.ip}? Its login is deleted too. [y/N]: ").strip().lower()
+        confirm = input(f"Remove {ip}? Its login is deleted too. [y/N]: ").strip().lower()
         if confirm not in ("", "y", "n"):
             raise ValueError(f"{confirm!r} is not y or n")
         if confirm != "y":
             print("Nothing removed.")
             return
-        self.project.remove_host(host.ip)
-        print(f"Removed host {host.ip}")
+        self.project.remove_host(ip)
+        print(f"Removed host {ip}")
 
     def load_project_menu(self) -> None:
         """Ask for a project's folder, load it, deal with its issues, and open its project menu.

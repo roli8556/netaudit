@@ -10,7 +10,7 @@ from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Co
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
-from netaudit.scans.scans import SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import SCAN_TYPES, Scan
 
 
 # The folders every project has. Create makes them, load warns about missing ones.
@@ -225,15 +225,15 @@ class Project:
                 self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
 
-    def run_static_scan(self) -> StaticScan:
-        """Collect from each host that logged in at the last check_connectivity, save the scan, and return it.
+    def run_scan(self, scan: Scan) -> Scan:
+        """Run scan.collect on each host that logged in at the last check_connectivity, save the scan, and return it.
 
+        Any kind of scan: the caller makes it, e.g. run_scan(StaticScan()), and gets the same object back.
         Never asks about host keys (no confirm function): run check_connectivity first, which stores them.
-        A host that can't be connected to goes in scan.errors. A failed command is stored in outputs by
-        collect and stops that host. Both get a WARNING in the log, and the scan goes on to the next host."""
+        A host that can't be connected to goes in scan.errors. A failed command stops that host (what is kept
+        of it is up to the scan's collect). Both get a WARNING in the log, and the scan goes on to the next host."""
         # Both tests: a host that was never checked isn't in the dict, and that doesn't mean it logged in
         hosts = [host for host in self.hosts if host.ip in self.connectivity and self.connectivity[host.ip] is None]
-        scan = StaticScan()
         for host in hosts:
             try:
                 with Connection(
@@ -287,6 +287,25 @@ class Project:
         self.scans.append(scan)
         self.log.write(LogEntry(f"{scan.summary()}, saved as {path.name}", LogCategory.SCAN), self.enc_handler)
         return path
+
+    def check_scan(self, scan: Scan, host_ip: str | None = None) -> None:
+        """Work out the scan's findings (scan.check) for host_ip, or (None) every host, and log how many there are,
+        per severity.
+
+        Any kind of scan, new or loaded. A scan that was never written has no file name, so the log names its type.
+        Raises ValueError if host_ip isn't in the scan, and OSError or ValueError from check() if index.json can't
+        be read; then nothing is logged."""
+        # Without this, an IP the scan doesn't cover would be logged as "no findings", as if that host were clean
+        if host_ip is not None and host_ip not in scan.get_host_ips():
+            raise ValueError(f"The scan has no data for {host_ip}")
+        scan.check(host_ip)
+        if scan.path is None:
+            name = f"a {type(scan).__name__}"
+        else:
+            name = scan.path.name
+        if host_ip is not None:
+            name = f"{name} for {host_ip}"
+        self.log.write(LogEntry(f"Checked {name}: {scan.findings_summary()}", LogCategory.CHECK), self.enc_handler)
 
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":

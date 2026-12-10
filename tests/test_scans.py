@@ -11,8 +11,9 @@ import netaudit.scans.scans
 from netaudit.advisories import Advisory
 from netaudit.connection import READ_COMMANDS, CommandFailed
 from netaudit.enc_handler import EncHandler
+from netaudit.findings import Finding, Severity
 from netaudit.host import Host
-from netaudit.scans.scans import COMMAND_FAILED, DEVICE_INFO_COMMANDS, SCAN_TYPES, Scan, StaticScan
+from netaudit.scans.scans import COMMAND_FAILED, SCAN_TYPES, STATIC_SCAN_TOPICS, Scan, StaticScan
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +60,7 @@ def test_write_includes_subclass_data(tmp_path: Path, enc_handler: EncHandler) -
     assert json.loads(enc_handler.decrypt(path.read_bytes())) == {
         "type": "FakeScan",
         "performed_at": "2026-01-02T03:04:05.000006",
+        "errors": {},
         "host_ip": "192.0.2.11",
         "vlans": [10, 20],
     }
@@ -121,6 +123,22 @@ def test_scan_with_a_path_can_be_written(tmp_path: Path, enc_handler: EncHandler
     assert scan.write(tmp_path, enc_handler).is_file()
 
 
+def test_base_scan_saves_its_errors(tmp_path: Path, enc_handler: EncHandler) -> None:
+    """errors is on every scan, not only StaticScan, and is written to the file."""
+    scan = Scan(errors={"192.0.2.12": "Timed out"})
+    path = scan.write(tmp_path, enc_handler)
+    assert json.loads(enc_handler.decrypt(path.read_bytes()))["errors"] == {"192.0.2.12": "Timed out"}
+
+
+def test_base_scan_collect_sends_nothing() -> None:
+    """A base Scan collects nothing: no command is sent and nothing is stored."""
+    connection = FakeConnection("192.0.2.11")
+    scan = Scan()
+    scan.collect(connection)
+    assert connection.sent == []
+    assert scan.errors == {} and scan.findings == []
+
+
 def test_static_scan_is_a_known_type() -> None:
     """A StaticScan can be loaded."""
     assert SCAN_TYPES["StaticScan"] is StaticScan
@@ -163,21 +181,30 @@ class FakeConnection:
         return f"output of {command} on {self.host.ip}"
 
 
-def test_collect_device_info_stores_each_output_under_the_hosts_ip() -> None:
-    """Every device info command is run once and its output stored under that host."""
+def all_static_scan_commands() -> list[str]:
+    """Every command of every topic, in the order collect sends them."""
+    commands = []
+    for topic in STATIC_SCAN_TOPICS:
+        commands.extend(topic)
+    return commands
+
+
+def test_collect_sends_every_command_once_and_stores_its_output() -> None:
+    """Every topic's commands are sent once, in order, and each output stored under the host's IP."""
     scan = StaticScan()
     connection = FakeConnection("192.0.2.11")
-    scan.collect_device_info(connection)
-    assert connection.sent == list(DEVICE_INFO_COMMANDS)
-    assert scan.outputs == {
-        "192.0.2.11": {command: f"output of {command} on 192.0.2.11" for command in DEVICE_INFO_COMMANDS}
-    }
+    scan.collect(connection)
+    assert connection.sent == all_static_scan_commands()
+    expected = {}
+    for command in all_static_scan_commands():
+        expected[command] = f"output of {command} on 192.0.2.11"
+    assert scan.outputs == {"192.0.2.11": expected}
 
 
 def test_collecting_again_adds_to_the_hosts_outputs() -> None:
     """Output already stored for a host is kept when more is collected."""
     scan = StaticScan(outputs={"192.0.2.11": {"show earlier": "kept"}})
-    scan.collect_device_info(FakeConnection("192.0.2.11"))
+    scan.collect(FakeConnection("192.0.2.11"))
     assert scan.outputs["192.0.2.11"]["show earlier"] == "kept"
     assert "show version" in scan.outputs["192.0.2.11"]
 
@@ -185,15 +212,16 @@ def test_collecting_again_adds_to_the_hosts_outputs() -> None:
 def test_each_host_gets_its_own_outputs() -> None:
     """Two hosts in one scan don't share or overwrite each other's output."""
     scan = StaticScan()
-    scan.collect_device_info(FakeConnection("192.0.2.11"))
-    scan.collect_device_info(FakeConnection("192.0.2.12"))
+    scan.collect(FakeConnection("192.0.2.11"))
+    scan.collect(FakeConnection("192.0.2.12"))
     assert set(scan.outputs) == {"192.0.2.11", "192.0.2.12"}
     assert scan.outputs["192.0.2.12"]["show version"] == "output of show version on 192.0.2.12"
 
 
-def test_every_device_info_command_is_an_allowed_read_command() -> None:
+def test_every_collected_command_is_an_allowed_read_command() -> None:
     """A command missing from READ_COMMANDS would only fail against a real device, so catch it here."""
-    assert set(DEVICE_INFO_COMMANDS) <= READ_COMMANDS
+    for command in all_static_scan_commands():
+        assert command in READ_COMMANDS
 
 
 class FailingConnection(FakeConnection):
@@ -245,16 +273,8 @@ def test_an_error_that_isnt_command_failed_stores_nothing() -> None:
     assert scan.outputs == {"192.0.2.11": {}}
 
 
-def test_collect_runs_every_topic() -> None:
-    """collect gathers what each collect_* method would, in one call per host."""
-    scan = StaticScan()
-    connection = FakeConnection("192.0.2.11")
-    scan.collect(connection)
-    assert connection.sent == list(DEVICE_INFO_COMMANDS)
-
-
 def test_collect_stops_at_a_failed_command() -> None:
-    """A CommandFailed from any topic comes out of collect, so the host loop can move on."""
+    """A CommandFailed comes out of collect, so the host loop can move on."""
     scan = StaticScan()
     with pytest.raises(CommandFailed):
         scan.collect(FailingConnection("192.0.2.11", "show version", CommandFailed("timed out")))
@@ -264,6 +284,60 @@ def test_collect_stops_at_a_failed_command() -> None:
 def test_base_summary_is_the_type_name() -> None:
     """A scan with nothing more to tell names its type."""
     assert Scan().summary() == "Scan"
+
+
+def finding_with(severity: Severity) -> Finding:
+    """A finding with the given severity; the other fields don't matter for counting."""
+    return Finding(rule="test-rule", host_ip="192.0.2.11", severity=severity, problem="problem", fix="fix")
+
+
+def test_base_scan_check_finds_nothing() -> None:
+    """A base Scan holds no data, so check leaves it without findings (and clears old ones)."""
+    scan = Scan(findings=[finding_with(Severity.HIGH)])
+    scan.check()
+    assert scan.findings == []
+
+
+def test_findings_summary_without_findings() -> None:
+    """No findings says so."""
+    assert Scan().findings_summary() == "no findings"
+
+
+def test_findings_summary_one_finding_is_singular() -> None:
+    """One finding is "1 finding", not "1 findings"."""
+    assert Scan(findings=[finding_with(Severity.LOW)]).findings_summary() == "1 finding: 1 LOW"
+
+
+def test_findings_summary_counts_per_severity_worst_first() -> None:
+    """Each severity that occurs is counted, HIGH first, and severities with no findings are left out."""
+    scan = Scan(
+        findings=[
+            finding_with(Severity.MEDIUM),
+            finding_with(Severity.HIGH),
+            finding_with(Severity.MEDIUM),
+            finding_with(Severity.INFO),
+        ]
+    )
+    assert scan.findings_summary() == "4 findings: 1 HIGH, 2 MEDIUM, 1 INFO"
+
+
+def test_base_scan_host_ips_are_its_errors() -> None:
+    """A base Scan holds no data, so its hosts are the ones it couldn't connect to."""
+    assert Scan(errors={"192.0.2.12": "Timed out"}).get_host_ips() == {"192.0.2.12"}
+
+
+def test_static_scan_host_ips_include_outputs_and_errors_once() -> None:
+    """A host with outputs, one with an error, and one in both: each IP once."""
+    scan = StaticScan(
+        outputs={"192.0.2.11": {}, "192.0.2.13": {}},
+        errors={"192.0.2.12": "Timed out", "192.0.2.13": "Timed out"},
+    )
+    assert scan.get_host_ips() == {"192.0.2.11", "192.0.2.12", "192.0.2.13"}
+
+
+def test_new_scan_has_no_host_ips() -> None:
+    """Nothing collected or tried: an empty set (set(), as {} would be an empty dict)."""
+    assert StaticScan().get_host_ips() == set()
 
 
 def test_static_scan_summary_counts_hosts_and_failures() -> None:
@@ -293,6 +367,25 @@ def test_check_finds_the_problems_in_every_hosts_output() -> None:
     )
     scan.check()
     assert [(finding.host_ip, finding.rule) for finding in scan.findings] == [("192.0.2.11", "config-register")]
+
+
+def test_check_one_host_checks_only_that_host() -> None:
+    """With host_ip, only that host's output is checked, though the other host has the same problem."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.12": {"show version": "Configuration register is 0x2142"},
+        }
+    )
+    scan.check("192.0.2.11")
+    assert [finding.host_ip for finding in scan.findings] == ["192.0.2.11"]
+
+
+def test_base_scan_check_one_host_finds_nothing() -> None:
+    """A base Scan has no data for any host, with or without host_ip."""
+    scan = Scan(errors={"192.0.2.11": "Timed out"})
+    scan.check("192.0.2.11")
+    assert scan.findings == []
 
 
 def test_check_skips_a_failed_command() -> None:

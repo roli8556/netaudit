@@ -1,6 +1,7 @@
 """Tests for netaudit/menu.py."""
 
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -398,7 +399,7 @@ def test_show_hosts_without_hosts(
     """An empty project says so instead of printing an empty table."""
     menu = Menu()
     menu.project = Project.create(tmp_path / "office", ProjectConfig("office"), PROJECT_PASSWORD)
-    menu.show_hosts()
+    menu.show_hosts([])
     out = capsys.readouterr().out
     assert "No hosts yet." in out
     assert "IP" not in out
@@ -410,7 +411,7 @@ def test_show_hosts_never_shows_passwords(capsys: pytest.CaptureFixture[str], sa
                         privilege_level=15))
     menu = Menu()
     menu.project = saved
-    menu.show_hosts()
+    menu.show_hosts(["192.0.2.11", "192.0.2.12"])
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
     assert lines[1].split() == ["#", "IP", "Username", "Hostname", "Privilege", "Enable", "password", "Connected"]
@@ -532,6 +533,46 @@ def two_hosts(saved: Project) -> Menu:
     menu = Menu()
     menu.project = saved
     return menu
+
+
+def test_choose_host_returns_the_host_with_that_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """The hosts are shown, and the number picks that IP from the list it was given."""
+    fake_input(monkeypatch, ["2"])
+    assert two_hosts.choose_host(["192.0.2.11", "192.0.2.12"]) == "192.0.2.12"
+    assert "192.0.2.11" in capsys.readouterr().out
+
+
+def test_choose_host_numbers_follow_the_list_it_gets(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """Given only the second IP, 1 picks it, and 2 is out of range."""
+    fake_input(monkeypatch, ["1"])
+    assert two_hosts.choose_host(["192.0.2.12"]) == "192.0.2.12"
+    fake_input(monkeypatch, ["2"])
+    with pytest.raises(ValueError, match="is not a host number from 1 to 1"):
+        two_hosts.choose_host(["192.0.2.12"])
+
+
+def test_choose_host_can_pick_an_ip_not_in_the_project(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """An IP with no host in the project (from an old scan) can still be picked."""
+    fake_input(monkeypatch, ["1"])
+    assert two_hosts.choose_host(["192.0.2.99"]) == "192.0.2.99"
+
+
+def test_choose_host_q_returns_none(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """q (any case) means no host."""
+    fake_input(monkeypatch, ["Q"])
+    assert two_hosts.choose_host(["192.0.2.11", "192.0.2.12"]) is None
+
+
+@pytest.mark.parametrize("number", ["0", "3", "-1", "abc", "²", "1.0"])
+def test_choose_host_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, number: str
+) -> None:
+    """0 would be index -1 (the last host): only numbers shown in the list are accepted."""
+    fake_input(monkeypatch, [number])
+    with pytest.raises(ValueError, match="is not a host number from 1 to 2"):
+        two_hosts.choose_host(["192.0.2.11", "192.0.2.12"])
 
 
 def test_remove_host_by_number(
@@ -1140,16 +1181,33 @@ def test_show_hosts_shows_whether_each_host_connected(capsys: pytest.CaptureFixt
     """OK for a host that logged in, the reason for one that didn't, in the last column."""
     reason = "Could not connect to 192.0.2.12: Authentication to device failed."
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": reason}
-    two_hosts.show_hosts()
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.12"])
     lines = capsys.readouterr().out.splitlines()
     assert lines[2].endswith("OK")
     assert lines[3].endswith(reason)
 
 
+def test_show_hosts_shows_only_the_ips_it_gets(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """Given one of the project's two IPs, only that host is listed, numbered 1, with its details."""
+    two_hosts.show_hosts(["192.0.2.12"])
+    out = capsys.readouterr().out
+    assert "192.0.2.11" not in out
+    assert out.splitlines()[2].split()[:3] == ["1", "192.0.2.12", "admin"]
+
+
+def test_show_hosts_marks_an_ip_not_in_the_project(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
+    """An IP with no host in the project (e.g. removed since a scan) gets dashes, and project hosts keep their row."""
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.99"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].endswith("OK")
+    assert lines[3].split() == ["2", "192.0.2.99", "-", "-", "-", "-", "not", "in", "the", "project"]
+
+
 def test_show_hosts_makes_the_reason_printable(capsys: pytest.CaptureFixture[str], two_hosts: Menu) -> None:
     """A reason can hold device text: a line break in it can't start a fake row."""
     two_hosts.project.connectivity = {"192.0.2.11": "Router prompt not found\nfake row"}
-    two_hosts.show_hosts()
+    two_hosts.show_hosts(["192.0.2.11", "192.0.2.12"])
     out = capsys.readouterr().out
     assert "Router prompt not found\\nfake row" in out  # shown as the two characters backslash and n
     assert "\nfake row" not in out  # no real line break before it
@@ -1161,29 +1219,65 @@ def use_advisory_folder(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     monkeypatch.setattr(netaudit.scans.scans, "ADVISORIES_FOLDER", folder)  # where check() loads the index
 
 
-def test_static_scan_menu_runs_the_scan_and_prints_its_summary(
+def test_run_scan_menu_runs_the_scan_and_prints_its_summary(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With a host that logged in, the project runs the scan (it picks the hosts) and the summary is printed."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    scan = StaticScan(outputs={"192.0.2.11": {}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)  # the scan it gets, unchanged
     use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None, "192.0.2.12": "timed out"}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     assert "StaticScan: 1 hosts, 0 could not connect, 0 commands failed" in capsys.readouterr().out
 
 
-def test_static_scan_menu_without_advisory_data_says_so(
+@pytest.mark.parametrize("answer", ["n", ""])
+def test_run_scan_menu_without_yes_doesnt_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, answer: str
+) -> None:
+    """No, or just Enter: the summary is printed, but the scan isn't checked or logged as checked."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, [answer])
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.run_scan_menu(scan)
+    out = capsys.readouterr().out
+    assert "StaticScan: 1 hosts" in out
+    assert "No findings." not in out
+    assert scan.findings == []
+
+
+def test_run_scan_menu_without_advisory_data_says_so(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
-    """No index.json: the scan still runs, and the menu says known vulnerabilities weren't checked."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: StaticScan(outputs={"192.0.2.11": {}}))
+    """No index.json: the scan is still checked, and the menu says known vulnerabilities weren't."""
+    scan = StaticScan(outputs={"192.0.2.11": {}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
     use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     assert "No advisory data yet: known vulnerabilities were not checked." in capsys.readouterr().out
 
 
-def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
+def test_run_scan_menu_with_yes_checks_logs_and_prints_the_findings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """Yes: the scan gets its findings, a CHECK line is logged, and the findings are printed."""
+    scan = StaticScan(outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}})
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["Y"])  # any case
+    two_hosts.project.connectivity = {"192.0.2.11": None}
+    two_hosts.run_scan_menu(scan)
+    assert [finding.rule for finding in scan.findings] == ["config-register"]
+    assert two_hosts.project.log.entries[-1].category == LogCategory.CHECK
+    assert "HIGH: config-register on 192.0.2.11" in capsys.readouterr().out
+
+
+def test_run_scan_menu_with_advisory_data_checks_known_vulnerabilities(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
 ) -> None:
     """With an index.json, the advisories reach the rule: a device on an affected version gets a finding."""
@@ -1194,34 +1288,36 @@ def test_static_scan_menu_with_advisory_data_checks_known_vulnerabilities(
     build_index(advisory_folder)
     output = "Cisco IOS Software [IOSXE], Linux Software (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M), Version 16.9.1, RELEASE"
     scan = StaticScan(outputs={"192.0.2.11": {"show version": output}})
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: scan)
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: scan)
     use_advisory_folder(monkeypatch, advisory_folder)
+    fake_input(monkeypatch, ["y"])
     two_hosts.project.connectivity = {"192.0.2.11": None}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(scan)
     out = capsys.readouterr().out
     assert "No advisory data" not in out
     assert "known-vulnerability" in out
 
 
-def test_static_scan_menu_without_connected_hosts_scans_nothing(
+def test_run_scan_menu_without_connected_hosts_scans_and_asks_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """With nothing OK (or nothing checked), there is no scan."""
-    monkeypatch.setattr(Project, "run_static_scan", lambda project: pytest.fail("must not scan"))
+    """With nothing OK (or nothing checked), there is no scan and no check question."""
+    monkeypatch.setattr(Project, "run_scan", lambda project, scan: pytest.fail("must not scan"))
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
     two_hosts.project.connectivity = {"192.0.2.11": "timed out"}
-    two_hosts.static_scan_menu()
+    two_hosts.run_scan_menu(StaticScan())
     assert "No connected hosts to scan." in capsys.readouterr().out
 
 
 def test_scan_menu_runs_a_static_scan_then_goes_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:
-    """Choice 1 runs the static scan, the scan menu comes back, and q returns."""
+    """Choice 1 runs a new StaticScan, the scan menu comes back, and q returns."""
     calls: list[str] = []
-    monkeypatch.setattr(Menu, "static_scan_menu", lambda menu: calls.append("static"))
+    monkeypatch.setattr(Menu, "run_scan_menu", lambda menu, scan: calls.append(type(scan).__name__))
     fake_input(monkeypatch, ["1", "q"])
     two_hosts.scan_menu()
-    assert calls == ["static"]
+    assert calls == ["StaticScan"]
     assert capsys.readouterr().out.count("Static scan") == 2
 
 
@@ -1231,7 +1327,156 @@ def test_scan_menu_refuses_other_choices(
     """Only the listed choices work."""
     fake_input(monkeypatch, ["2", "q"])
     two_hosts.scan_menu()
-    assert "Please type 1 or q." in capsys.readouterr().err
+    assert "Please type 1, c or q." in capsys.readouterr().err
+
+
+def test_scan_menu_c_opens_check_scan(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """c (or C) opens the check scan menu, then the scan menu comes back."""
+    calls: list[str] = []
+    monkeypatch.setattr(Menu, "run_check_scan_menu", lambda menu: calls.append("check"))
+    fake_input(monkeypatch, ["c", "C", "q"])
+    two_hosts.scan_menu()
+    assert calls == ["check", "check"]
+
+
+def two_saved_scans(menu: Menu) -> StaticScan:
+    """Give the menu's project two scans (not written to disk) and return the second, which has a finding."""
+    first = StaticScan(performed_at=datetime(2026, 1, 1, 10, 0, 0), outputs={"192.0.2.11": {}})
+    second = StaticScan(
+        performed_at=datetime(2026, 1, 2, 11, 30, 0),
+        outputs={"192.0.2.11": {"show version": "Configuration register is 0x2142"}},
+    )
+    menu.project.scans = [first, second]
+    return second
+
+
+def test_check_scan_menu_lists_the_scans_and_checks_the_one_picked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """Each scan is listed with its number and time; the picked one is checked, logged and its findings printed."""
+    second = two_saved_scans(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["2", ""])  # Enter = all hosts
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "  1. 2026-01-01 10:00:00: StaticScan: 1 hosts" in out
+    assert "  2. 2026-01-02 11:30:00: StaticScan: 1 hosts" in out
+    assert [finding.rule for finding in second.findings] == ["config-register"]
+    assert two_hosts.project.log.entries[-1].category == LogCategory.CHECK
+    assert "HIGH: config-register on 192.0.2.11" in out
+    assert "No advisory data yet" in out  # tmp_path has no index.json
+
+
+def one_scan_of_three_hosts(menu: Menu) -> StaticScan:
+    """Give the menu's project one scan: .11 and .99 (not in the project) with 0x2142, .12 couldn't connect."""
+    scan = StaticScan(
+        outputs={
+            "192.0.2.11": {"show version": "Configuration register is 0x2142"},
+            "192.0.2.99": {"show version": "Configuration register is 0x2142"},
+        },
+        errors={"192.0.2.12": "Timed out"},
+    )
+    menu.project.scans = [scan]
+    return scan
+
+
+def test_check_scan_menu_a_checks_every_host(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, tmp_path: Path
+) -> None:
+    """a (or Enter, in the test above) checks every host in the scan."""
+    scan = one_scan_of_three_hosts(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["1", "A"])
+    two_hosts.run_check_scan_menu()
+    assert sorted(finding.host_ip for finding in scan.findings) == ["192.0.2.11", "192.0.2.99"]
+
+
+def test_check_scan_menu_o_lists_the_scans_ips_and_checks_the_one_picked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """The scan's IPs are listed sorted, also one not in the project, and only the picked one is checked."""
+    scan = one_scan_of_three_hosts(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path)
+    fake_input(monkeypatch, ["1", "o", "3"])  # sorted: .11, .12, .99
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "not in the project" in out
+    assert [finding.host_ip for finding in scan.findings] == ["192.0.2.99"]
+    assert two_hosts.project.log.entries[-1].message.endswith("for 192.0.2.99: 1 finding: 1 HIGH")
+
+
+def test_check_scan_menu_host_that_couldnt_connect_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """A host with only an error has no data: the menu says why instead of printing "No findings."."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "o", "2"])
+    two_hosts.run_check_scan_menu()
+    out = capsys.readouterr().out
+    assert "192.0.2.12 couldn't be connected to during this scan, so there is nothing to check: Timed out" in out
+    assert "No findings." not in out
+
+
+def test_check_scan_menu_o_then_q_checks_nothing(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """q at the host list goes back without checking."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "o", "q"])
+    two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_refuses_an_answer_that_isnt_a_or_o(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """A typo is an error, not quietly "all hosts"."""
+    one_scan_of_three_hosts(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["1", "x"])
+    with pytest.raises(ValueError, match="'x' is not a or o"):
+        two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_one_host_of_a_scan_without_hosts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """A scan that covered no hosts has none to pick: it says so instead of asking for a number."""
+    two_hosts.project.scans = [StaticScan()]
+    fake_input(monkeypatch, ["1", "o"])  # a third input() would raise StopIteration
+    two_hosts.run_check_scan_menu()
+    assert "This scan has no hosts." in capsys.readouterr().out
+
+
+def test_check_scan_menu_q_checks_nothing(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu
+) -> None:
+    """q goes back without checking."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, ["q"])
+    two_hosts.run_check_scan_menu()
+
+
+@pytest.mark.parametrize("answer", ["0", "3", "-1", "x", "²"])
+def test_check_scan_menu_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str
+) -> None:
+    """0 would be index -1 (the last scan) and 3 is past the end: both, and non-numbers, are a ValueError."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "check_scan", lambda project, scan, host_ip=None: pytest.fail("must not check"))
+    fake_input(monkeypatch, [answer])
+    with pytest.raises(ValueError, match="is not a scan number from 1 to 2"):
+        two_hosts.run_check_scan_menu()
+
+
+def test_check_scan_menu_without_scans_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """No scans: it says so and returns without asking for a number."""
+    two_hosts.project.scans = []
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
+    two_hosts.run_check_scan_menu()
+    assert "No scans stored on disk." in capsys.readouterr().out
 
 
 def test_project_menu_opens_the_scan_menu(
