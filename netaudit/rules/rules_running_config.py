@@ -198,6 +198,16 @@ def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[
     Checks every "line vty ..." section on its own, one MEDIUM finding each. A section with
     "transport input none" is left out: nobody can log in there. Only the "in" direction counts, and
     only IPv4 ("ipv6 access-class" doesn't restrict IPv4 logins)."""
+    # First every ACL defined in the config, by name or number: numbered ones as "access-list 10 permit ...",
+    # named ones as "ip access-list standard NAME" or "ip access-list extended NAME"
+    defined_acls = set()
+    for section in facts.sections:
+        words = section.split()
+        if words[0] == "access-list" and len(words) >= 2:
+            defined_acls.add(words[1])
+        if len(words) >= 4 and words[0] == "ip" and words[1] == "access-list" and words[2] in ("standard", "extended"):
+            defined_acls.add(words[3])
+    # Then whether each vty section uses one of them
     findings = []
     for section in facts.sections:
         if not section.startswith("line vty"):
@@ -212,16 +222,9 @@ def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[
                 acl = words[1]
         if acl is None:
             problem = f"{section} has no access-class: any address that can reach the device can try to log in."
+        elif acl in defined_acls:
+            continue  # restricted by an ACL that exists: no finding
         else:
-            # Defined as a numbered ACL ("access-list 10 permit ...") or a named one ("ip access-list standard NAME")
-            acl_defined = False
-            for top_level_line in facts.sections:
-                if top_level_line.startswith(f"access-list {acl} "):
-                    acl_defined = True
-                if top_level_line in (f"ip access-list standard {acl}", f"ip access-list extended {acl}"):
-                    acl_defined = True
-            if acl_defined:
-                continue  # restricted: no finding
             problem = (
                 f"{section} uses access-class {acl}, but ACL {acl} isn't defined: any address can try to log in."
             )
