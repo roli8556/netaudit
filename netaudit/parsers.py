@@ -94,14 +94,22 @@ class ParseShowRunningConfig:
         """Read the sections from the raw output of 'show running-config'. Never raises.
 
         sections maps each top-level line to its indented lines, stripped, in order: [] if it has none,
-        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}."""
+        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}.
+        complete is True when the "end" line was seen, False when the output stopped before it (or isn't a
+        config at all, e.g. a refusal by command authorization)."""
         self.sections : dict[str, list[str]] = {}  # top-level line -> the indented lines under it
+        self.complete: bool = False  # True when the "end" line was seen: the device sent the whole config
         current_section : str | None = None  # the top-level line the next indented line belongs to
         for line in output.splitlines():
             if line.strip().startswith("!"):  # "!" lines are separators and comments, never config
                 continue
-            # Not config: empty lines, the header before the config, and the "end" line after it
-            if len(line.strip()) == 0 or line.startswith("end") or line.startswith("Building configuration") or line.startswith("Current configuration"):
+            # Exactly "end": the device's own last line. Not startswith("end"): that would also drop a
+            # top-level line that begins with "end"
+            if line.strip() == "end":
+                self.complete = True
+                continue
+            # Not config: empty lines and the header before the config
+            if len(line.strip()) == 0 or line.startswith("Building configuration") or line.startswith("Current configuration"):
                 continue
             elif line.startswith(" ") and current_section is not None:
                 self.sections[current_section].append(line.strip())  # add to the current section

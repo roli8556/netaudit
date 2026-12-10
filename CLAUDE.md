@@ -107,9 +107,19 @@ Update this section in the commit of every step.
   without an undo, on purpose: device facts, not user changes. No valid value (none printed, refused,
   invalid) keeps the stored one. Logged in but a command failed (CommandFailed): the host
   is not OK, with a WARNING. Cost: two read-only commands per device on every load and add host.
+- [x] v1 step 3a (2026-12-10): ParseShowRunningConfig.complete, True when the exact "end" line was seen (decided
+  by me to add it now). A timeout never cuts the output (Netmiko raises, CommandFailed), so it catches output
+  that isn't a whole config: a refusal by AAA command authorization, Netmiko stopping at a prompt-like line,
+  anything unforeseen. Line 104's startswith("end") replaced by the exact match (it also dropped top-level
+  lines beginning with "end").
+- v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
+  privilege_level) gives one INFO finding when the level isn't 15 (or unknown) or complete is False, and
+  run_running_config_rules runs it first and every running-config rule only if it found nothing. run_rules
+  reads the scan's own show privilege (not Host.privilege_level) and calls the runner. Old scans without show
+  privilege get the INFO finding (accepted).
 - v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 904 passed.
+  Expected: 909 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -657,9 +667,6 @@ Order: A, C, D (structure), then B (encryption), then E.
 ### Not decided yet
 - A network-wide view of every host's CdpLinks, to see how the devices are linked to each other and to
   check both ends of a link (Milestone 8). To be built in the future, when the first link check needs it.
-- A `complete` flag on ParseShowRunningConfig (True if the "end" line is there), so a rule that reports a
-  missing line can tell "not configured" from cut-off output. Not added in R4a: a cut-off config can only
-  cause a false positive, and a miss is worse. Add it when a rule needs to report "passed".
 - Whether one damaged scan should stop the whole project from loading, as it does now.
 - Whether device names may show in file names under `configs/` once files are encrypted (Milestone 3).
 - Deleting projects: in the project.py docstring, not planned yet.

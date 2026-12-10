@@ -173,6 +173,38 @@ def test_empty_running_config_output() -> None:
     assert config.sections == {}
 
 
+def test_running_config_sample_is_complete() -> None:
+    """The sample ends with "end"."""
+    output = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    assert ParseShowRunningConfig(output).complete is True
+
+
+def test_running_config_cut_off_is_not_complete() -> None:
+    """Everything up to the last interface, then the output stops: not complete, sections still read."""
+    output = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    cut = output[: output.index("interface Vlan99")]
+    config = ParseShowRunningConfig(cut)
+    assert config.complete is False
+    assert "interface Ethernet0/0" in config.sections
+
+
+def test_running_config_empty_output_is_not_complete() -> None:
+    """Nothing received: not complete."""
+    assert ParseShowRunningConfig("").complete is False
+
+
+def test_running_config_refused_is_not_complete() -> None:
+    """A refusal by command authorization isn't a config: no "end" line."""
+    assert ParseShowRunningConfig("Command authorization failed.\n").complete is False
+
+
+def test_running_config_top_level_line_starting_with_end_is_kept() -> None:
+    """Only the exact "end" line is the end: a made-up "endpoint-test" line stays a section."""
+    config = ParseShowRunningConfig("endpoint-test\n x\nend\n")
+    assert config.sections == {"endpoint-test": ["x"]}
+    assert config.complete is True
+
+
 def test_empty_interfaces_switchport_output() -> None:
     """A device without switch ports (a router) prints nothing: no ports, no error."""
     assert ParseShowInterfacesSwitchport("").ports == {}
