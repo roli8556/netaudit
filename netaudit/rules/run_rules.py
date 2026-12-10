@@ -23,9 +23,7 @@ from netaudit.rules.rules_show_version import (
     check_software_age,
     check_uptime,
 )
-from netaudit.rules.rules_running_config import (
-    check_bpdu_guard_enabled
-)
+from netaudit.rules.rules_running_config import run_running_config_rules
 
 def run_rules(
     host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None, now: datetime
@@ -49,9 +47,15 @@ def run_rules(
         findings.extend(check_reload_reason(host_ip, show_version_facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, show_version_facts, advisories))
+    # Before the running-config: its guard needs the level. The scan's own show privilege, not
+    # Host.privilege_level, so an old scan is judged by what it collected then.
+    privilege_level = None  # unknown until show privilege says otherwise
+    if "show privilege" in outputs:
+        privilege_level = ParseShowPrivilege(outputs["show privilege"]).level
     if "show running-config" in outputs:
         running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
-        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
+        # The guard first, then every running-config rule only if the config is complete
+        findings.extend(run_running_config_rules(host_ip, running_config_facts, privilege_level))
     if "show interfaces switchport" in outputs:
         show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
         # No rules on it yet: check_dtp (R5d) comes here.
@@ -70,7 +74,4 @@ def run_rules(
     if "show vtp status" in outputs:
         show_vtp_status_facts = ParseShowVtpStatus(outputs["show vtp status"])
         # No rules on it yet.
-    if "show privilege" in outputs:
-        show_privilege_facts = ParseShowPrivilege(outputs["show privilege"])
-        # No rules on it yet: the "running-config incomplete" guard uses it later.
     return findings

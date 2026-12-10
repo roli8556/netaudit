@@ -85,9 +85,34 @@ def test_run_rules_without_advisory_data_skips_the_vulnerability_rule() -> None:
 def test_run_rules_runs_the_bpdu_guard_rule_on_the_running_config() -> None:
     """An access port without BPDU guard in the running-config is found, also without show version
     (a failed show version must not stop the running-config rules)."""
-    outputs = {"show running-config": "interface Ethernet0/2\n switchport mode access\n"}
+    outputs = {
+        "show privilege": "Current privilege level is 15\n",
+        "show running-config": "interface Ethernet0/2\n switchport mode access\nend\n",
+    }
     findings = run_rules("192.0.2.11", outputs, None, NOW)
     assert [finding.rule for finding in findings] == ["bpdu-guard"]
+
+
+def test_run_rules_without_show_privilege_runs_only_the_guard() -> None:
+    """A scan without show privilege (failed, or from before it was collected): only the guard's finding."""
+    outputs = {"show running-config": "interface Ethernet0/2\n switchport mode access\nend\n"}
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert [finding.rule for finding in findings] == ["running-config-complete"]
+
+
+def test_run_rules_below_level_15_runs_only_the_guard() -> None:
+    """Level 1: the config can't be trusted, so BPDU guard isn't checked."""
+    outputs = {
+        "show privilege": "Current privilege level is 1\n",
+        "show running-config": "interface Ethernet0/2\n switchport mode access\nend\n",
+    }
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert [finding.rule for finding in findings] == ["running-config-complete"]
+
+
+def test_run_rules_with_only_show_privilege_finds_nothing() -> None:
+    """No running-config: no config rules and no guard finding (nothing to judge)."""
+    assert run_rules("192.0.2.11", {"show privilege": "Current privilege level is 1\n"}, None, NOW) == []
 
 
 def test_run_rules_with_only_show_interfaces_switchport_finds_nothing_yet() -> None:

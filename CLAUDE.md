@@ -112,15 +112,16 @@ Update this section in the commit of every step.
   that isn't a whole config: a refusal by AAA command authorization, Netmiko stopping at a prompt-like line,
   anything unforeseen. Line 104's startswith("end") replaced by the exact match (it also dropped top-level
   lines beginning with "end").
-- [ ] v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
+- [x] v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
   privilege_level) gives one INFO finding when the level isn't 15 (or unknown) or complete is False, and
   run_running_config_rules runs it first and every running-config rule only if it found nothing. run_rules
   reads the scan's own show privilege (not Host.privilege_level) and calls the runner. Old scans without show
   privilege get the INFO finding (accepted). [x] Both functions written and tested (2026-12-10).
-  [ ] Wiring them into run_rules (and updating test_run_rules.py).
+  [x] Wired into run_rules (2026-12-10): the show privilege block moved above the running-config block.
+  A new running-config rule goes in run_running_config_rules, below the guard, never in run_rules.
 - v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 916 passed.
+  Expected: 919 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -530,7 +531,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
   `rules_show_version.py` (the rules on show version), `rules_running_config.py` (the rules on the
-  running-config), `run_rules.py` (run_rules: parses the outputs and runs
+  running-config, plus the guard check_running_config_complete and run_running_config_rules, which runs
+  them only on a complete config), `run_rules.py` (run_rules: parses the outputs and runs
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
