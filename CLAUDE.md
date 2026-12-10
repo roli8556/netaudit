@@ -94,9 +94,14 @@ Update this section in the commit of every step.
 - Branch: `feature/v1` (Milestone v1.0, see Roadmap). `feature/ssh-connect` was merged to `main` 2026-12-10 when
   v1 started; what was left of Milestone 2 continues in v1. README.md is for GitHub visitors: update it when a
   feature lands.
-- v1 step 1 (next): the show privilege parser (ParseShowPrivilege), the same steps as the earlier parsers (0c).
+- [x] v1 step 1 (2026-12-10): ParseShowPrivilege.level (int 0-15, None = line not printed or out of range;
+  a refused command is None, not 0: the parser doesn't guess). Collected in DEVICE_INFO_COMMANDS after show
+  version, facts created in run_rules (no rule yet: the "running-config incomplete" guard comes later).
+  Sample made up from Cisco's documented format (decided by me: no lab capture needed for one line).
+  Not verified on a device: the "% Invalid input" refusal at level 0.
+- v1 next: more rules (which ones decided when we get there), then the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 890 passed.
+  Expected: 896 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -450,7 +455,7 @@ Update this section in the commit of every step.
   [x] S8b3: show hosts gets a Connected column: OK, the reason, or not checked.
   [x] S8c1: `Project.run_static_scan(hosts)`, one try with two excepts (ConnectFailed, CommandFailed).
   [x] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
-- [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
+- [ ] Later: hostname from the prompt. Privilege level: parsed from `show privilege` (v1 step 1), not stored on Host.
 
 ### Milestone 1, encrypted projects (done)
 Goal: start netaudit, create or load an encrypted project from a menu, add and show hosts.
@@ -515,6 +520,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN, private VLAN).
   ParseShowSpanningTree, one StpVlan (root, this bridge, timers) per VLAN with an StpPort per port.
   ParseShowVtpStatus, the VTP mode, version, domain and revision.
+  ParseShowPrivilege, the SSH user's privilege level in the session.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.

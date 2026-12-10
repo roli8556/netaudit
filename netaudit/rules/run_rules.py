@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowPrivilege,
     ParseShowVtpStatus,
 )
 from netaudit.rules.rules_show_version import (
@@ -69,4 +70,7 @@ def run_rules(
     if "show vtp status" in outputs:
         show_vtp_status_facts = ParseShowVtpStatus(outputs["show vtp status"])
         # No rules on it yet.
+    if "show privilege" in outputs:
+        show_privilege_facts = ParseShowPrivilege(outputs["show privilege"])
+        # No rules on it yet: the "running-config incomplete" guard uses it later.
     return findings

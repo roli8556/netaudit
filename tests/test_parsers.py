@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowPrivilege,
     ParseShowVtpStatus,
     StpPort,
     Vlan,
@@ -803,3 +804,35 @@ def test_vtp_status_with_windows_line_endings() -> None:
     """\\r\\n line endings give the same facts."""
     output = (SAMPLES / "show_vtp_status_iol_l2.txt").read_text(encoding="utf-8")
     assert vars(ParseShowVtpStatus(output.replace("\n", "\r\n"))) == vars(ParseShowVtpStatus(output))
+
+
+def test_show_privilege_reads_the_level_from_the_sample() -> None:
+    """The sample: the netaudit user at level 15."""
+    output = (SAMPLES / "show_privilege_iol_l2.txt").read_text(encoding="utf-8")
+    assert ParseShowPrivilege(output).level == 15
+
+
+def test_show_privilege_reads_a_low_level() -> None:
+    """Level 1, a normal user: the running-config may then be incomplete."""
+    assert ParseShowPrivilege("Current privilege level is 1\n").level == 1
+
+
+def test_show_privilege_refused_command_gives_none() -> None:
+    """At level 0 'show' is refused: no line, so no level (not 0: we don't know it)."""
+    output = "show privilege\n     ^\n% Invalid input detected at '^' marker.\n"
+    assert ParseShowPrivilege(output).level is None
+
+
+def test_show_privilege_empty_output_gives_none() -> None:
+    """No output at all: unknown."""
+    assert ParseShowPrivilege("").level is None
+
+
+def test_show_privilege_out_of_range_gives_none() -> None:
+    """16 isn't a Cisco privilege level: treated as unknown, never stored."""
+    assert ParseShowPrivilege("Current privilege level is 16\n").level is None
+
+
+def test_show_privilege_with_windows_line_endings() -> None:
+    """\r\n line endings give the same level."""
+    assert ParseShowPrivilege("Current privilege level is 15\r\n").level == 15

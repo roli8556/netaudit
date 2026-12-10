@@ -29,6 +29,7 @@ READ_COMMANDS = frozenset(
         "show vlan",
         "show spanning-tree",
         "show vtp status",
+        "show privilege",
     }
 )
 
