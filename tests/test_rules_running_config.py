@@ -10,6 +10,7 @@ from netaudit.parsers import ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_running_config_complete,
+    check_vty_telnet,
     check_weak_password_storage,
     run_running_config_rules,
 )
@@ -239,3 +240,59 @@ def test_enable_password_fix_removes_it() -> None:
     """An enable password is replaced by a secret and then removed."""
     findings = check_weak_password_storage("192.0.2.11", ParseShowRunningConfig("enable password cisco\n"))
     assert " no enable password\n" in findings[0].fix
+
+
+@pytest.mark.parametrize("protocols", ["telnet", "all", "telnet ssh", "ssh telnet"])
+def test_vty_accepting_telnet_is_a_high_finding(protocols: str) -> None:
+    """Telnet alone, all protocols, or Telnet next to SSH: Telnet is accepted."""
+    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n transport input {protocols}\n")
+    findings = check_vty_telnet("192.0.2.11", config)
+    assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.HIGH)]
+    assert findings[0].rule == "vty-telnet"
+    assert "line vty 0 4\n transport input ssh\n" in findings[0].fix
+
+
+@pytest.mark.parametrize("protocols", ["ssh", "none"])
+def test_vty_with_ssh_or_none_is_no_finding(protocols: str) -> None:
+    """Only SSH, or no remote login at all: nothing to report."""
+    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n transport input {protocols}\n")
+    assert check_vty_telnet("192.0.2.11", config) == []
+
+
+def test_vty_without_transport_input_is_an_info_finding() -> None:
+    """No transport input line: the default depends on the IOS version, so only INFO."""
+    config = ParseShowRunningConfig("line vty 0 4\n login local\n")
+    findings = check_vty_telnet("192.0.2.11", config)
+    assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.INFO)]
+
+
+def test_each_vty_section_is_checked_on_its_own() -> None:
+    """0 4 accepts Telnet, 5 15 has no transport input line: two findings, each at its own section."""
+    config = ParseShowRunningConfig(
+        "line vty 0 4\n transport input telnet ssh\n"
+        "line vty 5 15\n login local\n"
+    )
+    findings = check_vty_telnet("192.0.2.11", config)
+    assert [(finding.where, finding.severity) for finding in findings] == [
+        ("line vty 0 4", Severity.HIGH),
+        ("line vty 5 15", Severity.INFO),
+    ]
+
+
+def test_console_line_is_not_checked_for_telnet() -> None:
+    """Only vty lines are remote logins: a console line is left out."""
+    config = ParseShowRunningConfig("line con 0\n transport input telnet\n")
+    assert check_vty_telnet("192.0.2.11", config) == []
+
+
+def test_lab_sample_vty_is_no_finding() -> None:
+    """The sample's line vty 0 4 has transport input ssh."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    assert check_vty_telnet("192.0.2.11", facts) == []
+
+
+def test_runner_at_level_15_runs_the_vty_telnet_rule() -> None:
+    """Telnet on a vty in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("line vty 0 4\n transport input telnet\nend\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["vty-telnet"]

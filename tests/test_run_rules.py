@@ -115,6 +115,22 @@ def test_run_rules_with_only_show_privilege_finds_nothing() -> None:
     assert run_rules("192.0.2.11", {"show privilege": "Current privilege level is 1\n"}, None, NOW) == []
 
 
+def test_run_rules_runs_every_running_config_rule() -> None:
+    """One problem per running-config rule in one complete config at level 15: each rule's finding comes
+    back through run_rules, so a rule written but not wired in would be missing here."""
+    outputs = {
+        "show privilege": "Current privilege level is 15\n",
+        "show running-config": (
+            "enable password 7 0822455D0A16\n"
+            "interface Ethernet0/2\n switchport mode access\n"
+            "line vty 0 4\n transport input telnet\n"
+            "end\n"
+        ),
+    }
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert sorted(finding.rule for finding in findings) == ["bpdu-guard", "vty-telnet", "weak-password-storage"]
+
+
 def test_run_rules_with_only_show_interfaces_switchport_finds_nothing_yet() -> None:
     """Its facts are parsed on their own, but no rule uses them yet."""
     outputs = {"show interfaces switchport": "Name: Et0/1\nAdministrative Mode: dynamic auto\n"}

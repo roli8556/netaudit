@@ -147,6 +147,50 @@ def check_weak_password_storage(host_ip: str, facts: ParseShowRunningConfig) -> 
     return findings
 
 
+def check_vty_telnet(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """Vty lines that accept Telnet, which sends logins and commands in plain text.
+
+    Checks every "line vty ..." section on its own. "transport input" with telnet or all is one HIGH
+    finding. ssh or none: no finding. No transport input line: one INFO finding, because the default
+    differs between IOS versions and the running-config doesn't show it."""
+    findings = []
+    for section in facts.sections:
+        if not section.startswith("line vty"):
+            continue
+        protocols = None  # the words after "transport input", None = the section has no such line
+        for line in facts.sections[section]:
+            if line.startswith("transport input "):
+                protocols = line.split()[2:]  # "transport input telnet ssh" -> ["telnet", "ssh"]
+        fix = (
+            "netaudit logged in over SSH, so SSH works on this device.\n"
+            f"configure terminal\n{section}\n transport input ssh\nend\n"
+            "copy running-config startup-config"
+        )
+        if protocols is None:
+            severity = Severity.INFO
+            problem = (
+                f"{section} has no transport input line: which protocols it accepts depends on the IOS "
+                "version's default. Set it explicitly."
+            )
+        elif "telnet" in protocols or "all" in protocols:
+            severity = Severity.HIGH
+            problem = f"{section} accepts Telnet, which sends usernames, passwords and commands in plain text."
+        else:
+            continue  # ssh or none: no finding
+        findings.append(
+            Finding(
+                rule="vty-telnet",
+                host_ip=host_ip,
+                severity=severity,
+                problem=problem,
+                fix=fix,
+                where=section,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
 def check_running_config_complete(
     host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
 ) -> list[Finding]:
@@ -204,4 +248,5 @@ def run_running_config_rules(
     findings = []
     findings.extend(check_bpdu_guard_enabled(host_ip, facts))
     findings.extend(check_weak_password_storage(host_ip, facts))
+    findings.extend(check_vty_telnet(host_ip, facts))
     return findings
