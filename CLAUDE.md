@@ -76,13 +76,25 @@ tested and committed before the next.
 10. SNMP / traffic analysis.
 11. Known vulnerabilities: Cisco's public CSAF advisories, downloaded and compared locally (see V below).
 
+### Milestone v1.0 (started 2026-12-10, target 20-22 December)
+A small, finished config auditor: collect the configuration, check it against common Cisco hardening (management
+access, passwords, switchport and spanning-tree protections), and export a readable report with suggested fixes.
+Same scan -> parse -> rules -> findings design, read-only, same security standards. Samples made up or sanitized.
+Done when: config audit works end to end, the report exports, tests pass, README describes v1 and future work,
+and v1.0 is tagged on main. Branch: `feature/v1`.
+Order (decided by me): 1. the show privilege parser, 2. more rules, 3. the report. Which rules, and how the
+report is made (format, where it is saved), are decided when we get there.
+Out of scope, "Future work" in the README: live monitoring, SNMP/traffic analysis, applying config changes, and
+anything that turns into a big new feature.
+
 ## Current status
 Update this section in the commit of every step.
 
 ### Start here next session
-- Branch: `feature/ssh-connect` (Milestone 2). Milestone 1 is merged to `main`. Milestone 2 so far (SSH, static
-  scan, rules, advisories) and README.md merged to `main` 2026-12-03 to show on GitHub (decided by me); the branch
-  stays open until Milestone 2 is done. README.md is for GitHub visitors: update it when a feature lands.
+- Branch: `feature/v1` (Milestone v1.0, see Roadmap). `feature/ssh-connect` was merged to `main` 2026-12-10 when
+  v1 started; what was left of Milestone 2 continues in v1. README.md is for GitHub visitors: update it when a
+  feature lands.
+- v1 step 1 (next): the show privilege parser (ParseShowPrivilege), the same steps as the earlier parsers (0c).
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
   Expected: 890 passed.
   On a new machine, `pip install -r requirements.txt` first.
@@ -92,11 +104,10 @@ Update this section in the commit of every step.
   Finding and Severity; ParseShowVersion; rules config register (0x2142 now or at next reload) and uptime;
   milestone V started: V1 samples, V2 read_advisory, V3 build_index.
 - Next session, in this order:
-  00. NEXT SESSION, START HERE (decided by me 2026-12-07): I review the parser classes we wrote on
-     2026-12-07 before any new code: ParseShowInterfaces (Interface, SHOW_INTERFACES_COUNTERS),
+  00. Postponed (decided by me 2026-12-10, not needed right now): I review the parser classes we wrote on
+     2026-12-07: ParseShowInterfaces (Interface, SHOW_INTERFACES_COUNTERS),
      ParseShowVlan (Vlan: MTU, is_remote_span, private VLANs), ParseShowSpanningTree (StpVlan, StpPort),
-     ParseShowVtpStatus, and their tests in tests/test_parsers.py. Go through them with me line by line,
-     answer my questions, and only then continue with the parser order in 0c (next: port-security).
+     ParseShowVtpStatus, and their tests in tests/test_parsers.py, line by line.
   0. Parsers first, rules after (planned and decided by me 2026-12-05).
      Many parser classes now, then many rules that use them. The rule steps below (R4b, R5d) wait until then.
      a) I paste the output of all these from SW1 at once (after `terminal length 0`): show interfaces
@@ -121,7 +132,9 @@ Update this section in the commit of every step.
            from the command tuples, so a new command doesn't mean editing it (a new topic tuple does).
      c) Then one parser per step, in this order: CDP neighbors detail, show interfaces, show vlan,
         spanning-tree, vtp status, port-security, etherchannel summary,
-        ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail. Each step: sanitized sample in
+        ip interface brief, ip ssh, inventory, privilege, LLDP neighbors detail.
+        v1 (2026-12-10): only privilege is built next. Port-security, etherchannel summary, ip interface
+        brief, ip ssh, inventory and LLDP wait (future work), unless a chosen v1 rule needs one. Each step: sanitized sample in
         tests/samples/ (no serials, MACs, real names or lab IPs), ParseShow<Command> parsing in __init__ (Claude
         writes the regex), tests, the command in READ_COMMANDS and its topic tuple, and an `if` block in
         run_rules that creates the facts object. One commit each.
