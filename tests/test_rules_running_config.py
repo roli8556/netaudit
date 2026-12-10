@@ -74,6 +74,41 @@ def test_each_access_port_without_bpdu_guard_is_its_own_finding() -> None:
     ]
 
 
+ACCESS_PORT = "interface Ethernet0/2\n switchport mode access\n"  # an access port, nothing else configured
+
+
+@pytest.mark.parametrize(
+    "global_lines, port_lines, protected",
+    [
+        # The global BPDU guard default protects a port with its own PortFast, in both spellings
+        ("spanning-tree portfast bpduguard default\n", " spanning-tree portfast\n", True),
+        ("spanning-tree portfast edge bpduguard default\n", " spanning-tree portfast edge\n", True),
+        # ... or with PortFast from the global PortFast default
+        ("spanning-tree portfast default\nspanning-tree portfast bpduguard default\n", "", True),
+        ("spanning-tree portfast edge default\nspanning-tree portfast edge bpduguard default\n", "", True),
+        # The global BPDU guard default doesn't cover a port without PortFast
+        ("spanning-tree portfast bpduguard default\n", "", False),
+        # Global PortFast alone isn't BPDU guard
+        ("spanning-tree portfast default\n", " spanning-tree portfast\n", False),
+        # The port turns the global setting off
+        ("spanning-tree portfast bpduguard default\n", " spanning-tree portfast\n spanning-tree bpduguard disable\n", False),
+        ("spanning-tree portfast default\nspanning-tree portfast bpduguard default\n", " spanning-tree portfast disable\n", False),
+        # The port's own BPDU guard line needs nothing global
+        ("", " spanning-tree bpduguard enable\n", True),
+    ],
+)
+def test_global_bpdu_guard_default_protects_portfast_ports(global_lines: str, port_lines: str, protected: bool) -> None:
+    """A port is protected by its own BPDU guard line, or by the global default when it has PortFast."""
+    config = ParseShowRunningConfig(global_lines + ACCESS_PORT + port_lines)
+    findings = check_bpdu_guard_enabled("192.0.2.11", config)
+    if protected:
+        assert findings == []
+    else:
+        assert [finding.problem for finding in findings] == [
+            "BPDU Guard is not enabled on access port Ethernet0/2."
+        ]
+
+
 def test_complete_config_at_level_15_is_no_finding() -> None:
     """The sample, at 15: nothing in the way, so the config rules can run."""
     facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))

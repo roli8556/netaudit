@@ -9,17 +9,37 @@ def check_bpdu_guard_enabled(host_ip: str, facts: ParseShowRunningConfig) -> lis
     """BPDU guard on access ports: a port with it shuts down (err-disabled) when a BPDU arrives, so a switch
     plugged into a desk port can't join the spanning tree or become its root.
 
-    Takes the parsed show running-config. Every interface with "switchport mode access" but without
-    "spanning-tree bpduguard enable" is one MEDIUM finding. Trunks and ports with no mode line (DTP) are
-    left out. Known limit: the global "spanning-tree portfast bpduguard default" also protects PortFast
-    ports, and it isn't checked yet, so such ports are still reported."""
+    Takes the parsed show running-config. Every interface with "switchport mode access" that isn't protected
+    is one MEDIUM finding. Trunks and ports with no mode line (DTP) are left out. A port is protected by
+    its own "spanning-tree bpduguard enable", or by the global "spanning-tree portfast bpduguard default"
+    when the port has PortFast: its own "spanning-tree portfast" or the global "spanning-tree portfast
+    default". Newer IOS writes them with "edge" ("portfast edge", "portfast edge default", "portfast edge
+    bpduguard default"). A port's "spanning-tree bpduguard disable" or "spanning-tree portfast disable"
+    turns the global setting off on that port (not verified on a device)."""
+    # The global lines are top-level lines without indented lines, so they are keys of sections
+    global_bpduguard = (
+        "spanning-tree portfast bpduguard default" in facts.sections
+        or "spanning-tree portfast edge bpduguard default" in facts.sections
+    )
+    global_portfast = (
+        "spanning-tree portfast default" in facts.sections
+        or "spanning-tree portfast edge default" in facts.sections
+    )
     findings = []
     for section in facts.sections:
         if section.lower().startswith("interface"):
             interface_name = section.split()[1]  # Get the interface name
             lines = facts.sections[section]
             if "switchport mode access" in lines:
-                if "spanning-tree bpduguard enable" not in lines:
+                # PortFast: the port's own line, or the global default, unless the port turns it off
+                has_portfast = (
+                    "spanning-tree portfast" in lines or "spanning-tree portfast edge" in lines or global_portfast
+                ) and "spanning-tree portfast disable" not in lines
+                # Protected by the global BPDU guard: needs PortFast, unless the port turns BPDU guard off
+                global_protects = (
+                    global_bpduguard and has_portfast and "spanning-tree bpduguard disable" not in lines
+                )
+                if "spanning-tree bpduguard enable" not in lines and not global_protects:
                     findings.append(
                         Finding(
                             rule="bpdu-guard",
