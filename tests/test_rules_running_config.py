@@ -10,6 +10,7 @@ from netaudit.parsers import ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_running_config_complete,
+    check_weak_password_storage,
     run_running_config_rules,
 )
 
@@ -145,3 +146,96 @@ def test_runner_below_15_returns_only_the_guard() -> None:
     facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 1)]
     assert rules == ["running-config-complete"]
+
+
+def test_runner_at_level_15_runs_the_password_rule() -> None:
+    """A weak password in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("enable password 7 0822455D0A16\nend\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["weak-password-storage"]
+
+
+@pytest.mark.parametrize(
+    "config, where, severity",
+    [
+        # enable: plain text, type 7, and a level before the type
+        ("enable password cisco\n", "enable", Severity.HIGH),
+        ("enable password 7 0822455D0A16\n", "enable", Severity.HIGH),
+        ("enable secret 4 tnhtc92DXBhelxjYk8LWJrPV36S2i4ntXrpb4RFmfqY\n", "enable", Severity.HIGH),
+        ("enable secret 5 $1$abcd$abcdefghijklmnopqrstu.\n", "enable", Severity.LOW),
+        ("enable secret level 15 5 $1$abcd$abcdefghijklmnopqrstu.\n", "enable", Severity.LOW),
+        # username: the keyword after privilege, and a user without a password
+        ("username admin privilege 15 password 0 cisco\n", "username admin", Severity.HIGH),
+        ("username admin password 7 0822455D0A16\n", "username admin", Severity.HIGH),
+        ("username admin privilege 15 secret 5 $1$abcd$abcdefghijklmnopqrstu.\n", "username admin", Severity.LOW),
+        ("username guest nopassword\n", "username guest", Severity.HIGH),
+        # line passwords, with and without a type
+        ("line con 0\n password cisco\n login\n", "line con 0", Severity.HIGH),
+        ("line vty 0 4\n password 7 0822455D0A16\n login\n", "line vty 0 4", Severity.HIGH),
+    ],
+)
+def test_weak_password_is_one_finding(config: str, where: str, severity: Severity) -> None:
+    """Each weakly stored password is one finding, at its place, with the severity of its type."""
+    findings = check_weak_password_storage("192.0.2.11", ParseShowRunningConfig(config))
+    assert [(finding.where, finding.severity) for finding in findings] == [(where, severity)]
+    assert findings[0].rule == "weak-password-storage"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "enable secret 9 $9$abcdefghijklmn$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ\n",
+        "enable secret 8 $8$abcdefghijklmn$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ\n",
+        "username admin privilege 15 secret 9 $9$abcdefghijklmn$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ\n",
+        "line vty 0 4\n login local\n transport input ssh\n",  # no password on the line
+        "enable secret\n",  # nothing after the keyword: not a stored password
+    ],
+)
+def test_strong_or_no_password_is_no_finding(config: str) -> None:
+    """Types 8 and 9, a line without a password, and a cut-off line: nothing to report."""
+    assert check_weak_password_storage("192.0.2.11", ParseShowRunningConfig(config)) == []
+
+
+def test_lab_sample_passwords_are_no_finding() -> None:
+    """The sample's only stored password is "username auditor ... secret 9"."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    assert check_weak_password_storage("192.0.2.11", facts) == []
+
+
+def test_each_weak_password_is_its_own_finding() -> None:
+    """Three places in one config: three findings, in config order."""
+    config = ParseShowRunningConfig(
+        "enable password 7 0822455D0A16\n"
+        "username admin password 0 cisco\n"
+        "line vty 0 4\n password 7 0822455D0A16\n login\n"
+    )
+    findings = check_weak_password_storage("192.0.2.11", config)
+    assert [finding.where for finding in findings] == ["enable", "username admin", "line vty 0 4"]
+
+
+def test_weak_password_findings_never_contain_the_password() -> None:
+    """The password and hash text appear in no field of any finding: a report must never hold a secret."""
+    config = ParseShowRunningConfig(
+        "enable password 7 LEAKTEST01\n"
+        "enable secret 5 $1$LEAKTEST02\n"
+        "username admin privilege 15 password 0 LEAKTEST03\n"
+        "line con 0\n password LEAKTEST04\n login\n"
+    )
+    findings = check_weak_password_storage("192.0.2.11", config)
+    assert len(findings) == 4
+    for finding in findings:
+        for text in (finding.problem, finding.fix, finding.where, finding.origin_command):
+            assert "LEAKTEST" not in text
+
+
+def test_username_fix_keeps_the_privilege_level() -> None:
+    """Setting a new secret must not drop the user's privilege, so the fix repeats it."""
+    config = ParseShowRunningConfig("username admin privilege 15 password 7 0822455D0A16\n")
+    findings = check_weak_password_storage("192.0.2.11", config)
+    assert " username admin privilege 15 algorithm-type scrypt secret <new password>\n" in findings[0].fix
+
+
+def test_enable_password_fix_removes_it() -> None:
+    """An enable password is replaced by a secret and then removed."""
+    findings = check_weak_password_storage("192.0.2.11", ParseShowRunningConfig("enable password cisco\n"))
+    assert " no enable password\n" in findings[0].fix

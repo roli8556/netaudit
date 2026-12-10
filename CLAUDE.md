@@ -124,7 +124,12 @@ Update this section in the commit of every step.
   [x] A1 bpdu-guard fix (R4b, 2026-12-10): protected = own "spanning-tree bpduguard enable", or the global
       "portfast [edge] bpduguard default" on a port with PortFast (own "portfast [edge]" or global "portfast
       [edge] default"). The port's "bpduguard disable" / "portfast disable" turn the global off (not verified).
-  [ ] A2 weak-password-storage  [ ] A3 vty-telnet  [ ] A4 vty-access-class  [ ] A5 http-server
+  [x] A2 weak-password-storage (2026-12-10): one function, two passes (decided by me: no helper): find every
+      stored password (enable password/secret, username, password under line ...) with its fix, then judge
+      its type with WEAK_PASSWORD_TYPES: 0, 7, 4 and nopassword HIGH, 5 LOW, 8/9 fine. Usernames shown in
+      findings (decided by me), the password or hash never (tested). Not verified: whether IOS refuses a
+      secret for a user that has a password (the fix warns).
+  [ ] A3 vty-telnet  [ ] A4 vty-access-class  [ ] A5 http-server
   [ ] A6 snmp-community  [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
@@ -132,7 +137,7 @@ Update this section in the commit of every step.
   Findings never quote a password, hash or SNMP community.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 928 passed.
+  Expected: 950 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

@@ -58,6 +58,95 @@ def check_bpdu_guard_enabled(host_ip: str, facts: ParseShowRunningConfig) -> lis
     return findings
 
 
+# How IOS stored a password (the number before it), and what that means. 8 (PBKDF2) and 9 (scrypt) are fine.
+WEAK_PASSWORD_TYPES = {
+    "0": (Severity.HIGH, "stores its password in plain text"),
+    "7": (Severity.HIGH, "stores its password as type 7, which anyone can turn back into the password"),
+    "4": (Severity.HIGH, "stores its password as type 4, a flawed hash Cisco has withdrawn"),
+    "5": (Severity.LOW, "stores its password as type 5, an MD5 hash that is fast to crack"),
+    "nopassword": (Severity.HIGH, "has no password at all"),
+}
+
+
+def check_weak_password_storage(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """Passwords stored in a weak way: plain text, type 7, 4 or 5, or a user without a password.
+
+    Looks at enable password/secret, username lines and the password lines under line con/vty/aux. One
+    finding per stored password, severity from WEAK_PASSWORD_TYPES. Never puts the password or hash in a
+    finding: only where it is and its type."""
+    # 1. Find every stored password: (where, the words after its keyword, the fix). None = "nopassword".
+    #    "username auditor privilege 15 secret 9 $9$..." -> ("username auditor", ["9", "$9$..."], fix)
+    stored = []
+    for section in facts.sections:
+        words = section.split()
+        if words[0] == "enable" and len(words) >= 2 and words[1] in ("password", "secret"):
+            fix = "configure terminal\n enable algorithm-type scrypt secret <new password>\n"
+            if words[1] == "password":
+                fix += " no enable password\n"
+            stored.append(("enable", words[2:], fix + "end\ncopy running-config startup-config"))
+        elif words[0] == "username" and len(words) >= 3:
+            privilege = ""
+            for index in range(2, len(words)):
+                if words[index] == "privilege" and index + 1 < len(words):
+                    privilege = f" privilege {words[index + 1]}"  # kept in the fix, or the user may lose it
+                if words[index] in ("password", "secret", "nopassword"):
+                    fix = ""
+                    if words[index] == "password":
+                        # Not verified on a device: older IOS may refuse a secret for a user with a password
+                        fix = (
+                            f"If IOS refuses because the user has a password, remove the user first (no username "
+                            f"{words[1]}) from another user's session.\n"
+                        )
+                    fix += (
+                        f"configure terminal\n username {words[1]}{privilege} algorithm-type scrypt secret "
+                        "<new password>\nend\ncopy running-config startup-config"
+                    )
+                    if words[index] == "nopassword":
+                        stored.append((f"username {words[1]}", None, fix))
+                    else:
+                        stored.append((f"username {words[1]}", words[index + 1 :], fix))
+                    break  # the rest of the line is the password itself
+        elif words[0] == "line":
+            for line in facts.sections[section]:
+                line_words = line.split()
+                if line_words[0] == "password":
+                    fix = (
+                        "First make sure a local user with a type 9 secret exists, or this line locks you out.\n"
+                        f"configure terminal\n{section}\n login local\n no password\nend\n"
+                        "copy running-config startup-config"
+                    )
+                    stored.append((section, line_words[1:], fix))
+    # 2. Judge each one by its type
+    findings = []
+    for where, after, fix in stored:
+        if after is None:
+            password_type = "nopassword"
+        else:
+            if len(after) >= 2 and after[0] == "level":  # "enable secret level 15 5 ...": the level first
+                after = after[2:]
+            if len(after) == 0:
+                continue  # nothing after the keyword: not a stored password
+            if len(after) >= 2 and after[0].isdigit():  # a number, then the password or hash: the type
+                password_type = after[0]
+            else:
+                password_type = "0"  # only the password itself: plain text
+        if password_type not in WEAK_PASSWORD_TYPES:
+            continue  # 8 or 9: stored well
+        severity, description = WEAK_PASSWORD_TYPES[password_type]
+        findings.append(
+            Finding(
+                rule="weak-password-storage",
+                host_ip=host_ip,
+                severity=severity,
+                problem=f"{where} {description}.",
+                fix=fix,
+                where=where,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
 def check_running_config_complete(
     host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
 ) -> list[Finding]:
@@ -114,4 +203,5 @@ def run_running_config_rules(
         return problems
     findings = []
     findings.extend(check_bpdu_guard_enabled(host_ip, facts))
+    findings.extend(check_weak_password_storage(host_ip, facts))
     return findings
