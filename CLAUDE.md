@@ -209,11 +209,16 @@ Update this section in the commit of every step.
   [x] R1 (2026-12-13): netaudit/report.py, report_text(scan, project_name, hostnames, exported_at,
       advisories_checked) -> str, host_name, and its own copy of make_printable (decided by me: report.py doesn't
       import the menu). Only builds text, never checks, writes or prints.
-  [ ] R2 report_csv (formula guard: a cell starting with = + - @ gets a ' in front)  [ ] R3 Project.export_report
+  [x] R2 (2026-12-13): report_csv(scan, hostnames) -> str (CSV_COLUMNS, \r\n line ends: write with newline=""),
+      one row per finding in report order, then a "not-reached" row per unreached host (decided by me).
+      safe_cell: a cell starting with = + - @ tab or \r gets a ' in front (FORMULA_START, OWASP). Unknown
+      hostname = empty cell (inline, no helper: decided by me). reached_hosts and host_findings shared by both
+      formats; report_text says "1 finding".
+  [ ] R3 Project.export_report
       (check, build, write with "x", SECURITY log)  [ ] R4a choose_scan (refactor of run_check_scan_menu)
   [ ] R4b "R. Export report" in the scan menu
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1078 passed.
+  Expected: 1090 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -640,7 +645,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowVtpStatus, the VTP mode, version, domain and revision.
   ParseShowPrivilege, the SSH user's privilege level in the session.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
-- `netaudit/report.py`: report_text, a checked scan's findings as a plain-text report (never encrypted).
+- `netaudit/report.py`: report_text and report_csv, a checked scan's findings as a plain-text or CSV report
+  (never encrypted), safe_cell (the formula guard).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
 

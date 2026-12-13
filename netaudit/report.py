@@ -3,11 +3,18 @@ encrypted, so the menu asks before one is written.
 
 The functions here only build text: no files, no printing, no checking. The caller checks the scan first."""
 
+import csv
+import io
 import ipaddress
 from datetime import datetime
 
-from netaudit.findings import Severity
+from netaudit.findings import Finding, Severity
 from netaudit.scans.scans import Scan
+
+# The columns of the CSV report, in order
+CSV_COLUMNS = ("host_ip", "hostname", "severity", "rule", "where", "problem", "fix", "origin_command")
+# What makes a spreadsheet read a cell as a formula (OWASP's list): such a cell gets a ' in front
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
 def report_text(
@@ -24,11 +31,7 @@ def report_text(
     in the header (a parameter, so tests get the same text every time). advisories_checked False adds a line
     saying known vulnerabilities were not checked. Hosts are sorted by address, findings within a host by
     severity, worst first. Device text is made printable, so it can't fake lines."""
-    reached = []  # IPs the scan has data for
-    for ip in scan.get_host_ips():
-        if ip not in scan.errors:
-            reached.append(ip)
-    reached.sort(key=ipaddress.ip_address)  # by address: "192.0.2.9" before "192.0.2.11"
+    reached = reached_hosts(scan)
 
     lines = [
         "netaudit report",
@@ -49,16 +52,16 @@ def report_text(
         lines.append("  Known vulnerabilities: not checked (no advisory data)")
 
     for ip in reached:
-        host_findings = []
-        for severity in reversed(Severity):  # the enum lists INFO first, so reversed gives HIGH first
-            for finding in scan.findings:
-                if finding.host_ip == ip and finding.severity is severity:
-                    host_findings.append(finding)
+        found = host_findings(scan, ip)
+        if len(found) == 1:
+            count = "1 finding"
+        else:
+            count = f"{len(found)} findings"
         lines.append("")
-        lines.append(f"{ip} {host_name(ip, hostnames)}  ({len(host_findings)} findings)")
-        if not host_findings:
+        lines.append(f"{ip} {host_name(ip, hostnames)}  ({count})")
+        if not found:
             lines.append("  No findings.")
-        for finding in host_findings:
+        for finding in found:
             heading = f"  [{finding.severity.value}] {finding.rule}"
             if finding.where:
                 heading += f"  {make_printable(finding.where)}"
@@ -68,6 +71,81 @@ def report_text(
             for fix_line in finding.fix.splitlines():
                 lines.append(f"      {make_printable(fix_line)}")
     return "\n".join(lines) + "\n"
+
+
+def report_csv(scan: Scan, hostnames: dict[str, str | None]) -> str:
+    """The scan's findings as CSV: a header row, then one row per finding, in the same order as report_text
+    (hosts by address, worst first). Then one "not-reached" row per host the scan couldn't connect to, with the
+    reason as its problem, so a spreadsheet doesn't make those hosts look clean.
+
+    scan must be checked already. Every cell goes through safe_cell, so device text can't become a formula.
+    A fix keeps its line breaks inside its cell (the csv module quotes it); every other text is made
+    printable. Line endings are \r\n, as the csv module writes them: write the text with newline="", or Windows
+    doubles them."""
+    output = io.StringIO()  # a string that csv.writer can write to, as if it were a file
+    writer = csv.writer(output)
+    writer.writerow(CSV_COLUMNS)
+    for ip in reached_hosts(scan):
+        name = ""  # unknown (not read yet, or removed): "" rather than host_name's "-", which safe_cell makes "'-"
+        if ip in hostnames and hostnames[ip] is not None:
+            name = make_printable(hostnames[ip])
+        for finding in host_findings(scan, ip):
+            fix_lines = []
+            for line in finding.fix.splitlines():
+                fix_lines.append(make_printable(line))
+            writer.writerow([
+                safe_cell(ip),
+                safe_cell(name),
+                safe_cell(finding.severity.value),
+                safe_cell(make_printable(finding.rule)),
+                safe_cell(make_printable(finding.where)),
+                safe_cell(make_printable(finding.problem)),
+                safe_cell("\n".join(fix_lines)),
+                safe_cell(make_printable(finding.origin_command)),
+            ])
+    for ip in sorted(scan.errors, key=ipaddress.ip_address):
+        name = ""
+        if ip in hostnames and hostnames[ip] is not None:
+            name = make_printable(hostnames[ip])
+        writer.writerow([
+            safe_cell(ip),
+            safe_cell(name),
+            "",
+            "not-reached",
+            "",
+            safe_cell(make_printable(scan.errors[ip])),
+            "",
+            "",
+        ])
+    return output.getvalue()
+
+
+def safe_cell(text: str) -> str:
+    """text with a ' in front if a spreadsheet would read it as a formula (it starts with = + - @, a tab or \r),
+    so "=HYPERLINK(...)" in device text shows as text instead of running. The ' is shown in the cell."""
+    if text.startswith(FORMULA_START):  # startswith takes a tuple: True if text starts with any of them
+        return "'" + text
+    return text
+
+
+def reached_hosts(scan: Scan) -> list[str]:
+    """The IPs the scan has data for (every host it tried, minus those it couldn't connect to), by address."""
+    reached = []
+    for ip in scan.get_host_ips():
+        if ip not in scan.errors:
+            reached.append(ip)
+    reached.sort(key=ipaddress.ip_address)  # by address: "192.0.2.9" before "192.0.2.11"
+    return reached
+
+
+def host_findings(scan: Scan, ip: str) -> list[Finding]:
+    """ip's findings in the scan, worst first (HIGH, MEDIUM, LOW, INFO), in scan order within a severity."""
+    found = []
+    for severity in reversed(Severity):  # the enum lists INFO first, so reversed gives HIGH first
+        for finding in scan.findings:
+            if finding.host_ip == ip and finding.severity is severity:
+                found.append(finding)
+    return found
 
 
 def host_name(ip: str, hostnames: dict[str, str | None]) -> str:

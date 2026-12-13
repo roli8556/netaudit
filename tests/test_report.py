@@ -1,12 +1,14 @@
 """Tests for netaudit/report.py. Scans and findings are built by hand, and the export time is fixed, so the
 report text is the same on every run."""
 
+import csv
+import io
 from datetime import datetime
 
 import pytest
 
 from netaudit.findings import Finding, Severity
-from netaudit.report import host_name, make_printable, report_text
+from netaudit.report import host_name, make_printable, report_csv, report_text, safe_cell
 from netaudit.scans.scans import StaticScan
 
 SCANNED = datetime(2026, 12, 13, 14, 2, 11)
@@ -58,7 +60,7 @@ def test_small_report_in_full() -> None:
         "192.0.2.9 -  (0 findings)\n"
         "  No findings.\n"
         "\n"
-        "192.0.2.11 SW1  (1 findings)\n"
+        "192.0.2.11 SW1  (1 finding)\n"
         "  [HIGH] http-server\n"
         "    http-server problem.\n"
         "    Fix:\n"
@@ -124,3 +126,69 @@ def test_host_name_is_the_projects_name_or_a_dash() -> None:
 def test_make_printable_escapes_control_characters(text: str, expected: str) -> None:
     """Printable text stays as it is; a line break or escape becomes its code."""
     assert make_printable(text) == expected
+
+
+def test_small_csv_in_full() -> None:
+    """A header row, the findings (a known name, then one not read yet), then a not-reached row."""
+    scan = checked_scan(
+        [finding("192.0.2.11", Severity.HIGH, "http-server"), finding("192.0.2.9", Severity.LOW, "dtp", "Et0/1")],
+        errors={"192.0.2.13": "Timed out"},
+    )
+    text = report_csv(scan, {"192.0.2.11": "SW1", "192.0.2.9": None})
+    assert text == (
+        "host_ip,hostname,severity,rule,where,problem,fix,origin_command\r\n"
+        '192.0.2.9,,LOW,dtp,Et0/1,dtp problem.,"configure terminal\nend",\r\n'
+        '192.0.2.11,SW1,HIGH,http-server,,http-server problem.,"configure terminal\nend",\r\n'
+        "192.0.2.13,,,not-reached,,Timed out,,\r\n"
+    )
+
+
+def test_csv_reads_back_with_the_fix_in_one_cell() -> None:
+    """A spreadsheet (here csv.reader) gets the whole multi-line fix in one cell."""
+    scan = checked_scan([finding("192.0.2.11", Severity.HIGH, "http-server")])
+    rows = list(csv.reader(io.StringIO(report_csv(scan, {}), newline="")))
+    assert rows[0][6] == "fix"
+    assert rows[1][6] == "configure terminal\nend"
+    assert len(rows) == 2
+
+
+def test_csv_rows_are_in_report_order() -> None:
+    """Hosts by address, findings worst first: the same order as the text report."""
+    scan = checked_scan(
+        [
+            finding("192.0.2.11", Severity.LOW, "low-on-11"),
+            finding("192.0.2.11", Severity.HIGH, "high-on-11"),
+            finding("192.0.2.9", Severity.MEDIUM, "medium-on-9"),
+        ]
+    )
+    rows = list(csv.reader(io.StringIO(report_csv(scan, {}), newline="")))
+    assert [row[3] for row in rows[1:]] == ["medium-on-9", "high-on-11", "low-on-11"]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("=1+1", "'=1+1"),
+        ("+1", "'+1"),
+        ("-1", "'-1"),
+        ("@SUM(A1)", "'@SUM(A1)"),
+        ("\tx", "'\tx"),
+        ("\rx", "'\rx"),
+        ("SW1", "SW1"),
+        ("", ""),
+    ],
+)
+def test_safe_cell_guards_formula_starts(text: str, expected: str) -> None:
+    """A cell a spreadsheet would read as a formula gets a ' in front; anything else is left alone."""
+    assert safe_cell(text) == expected
+
+
+def test_device_text_cannot_become_a_formula_or_control_code() -> None:
+    """A hostname and a where that start like formulas are guarded; an escape character is shown as its code."""
+    bad = finding("192.0.2.11", Severity.LOW, "x", where="@SUM(A1)")
+    bad.problem = "bad\x1b[2J"
+    scan = checked_scan([bad])
+    rows = list(csv.reader(io.StringIO(report_csv(scan, {"192.0.2.11": '=HYPERLINK("http://x","click")'}), newline="")))
+    assert rows[1][1] == '\'=HYPERLINK("http://x","click")'
+    assert rows[1][4] == "'@SUM(A1)"
+    assert rows[1][5] == "bad\\x1b[2J"
