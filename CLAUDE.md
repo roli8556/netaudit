@@ -176,21 +176,26 @@ Update this section in the commit of every step.
       check_vty_access_class also gets get_defined_acls's set (made once). The runner calls check_lines.
       Findings now come section by section. Weak passwords stay their own rule (enable and username too).
       A new check on line sections goes in check_lines, not in the runner.
-  show interfaces switchport (new rules_interfaces_switchport.py): [x] B1 dtp (2026-12-13, decided by
-      me): Administrative Mode dynamic auto/desirable MEDIUM, trunk with Negotiation of Trunking On LOW, else
-      nothing; Switchport Disabled skipped. Fix by Operational Mode (trunk: mode trunk + nonegotiate, else
-      mode access). Short port names as printed. B1a sample [x], B1b rule [x]: check_dtp in
-      rules_interfaces_switchport.py, called in run_rules' switchport block (not behind the running-config
-      guard: a show command isn't cut down by privilege). SW1: Et0/1 and Et0/3 MEDIUM.  [ ] B2 native-vlan-1 (MEDIUM,
-  decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
-  (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
+  show interfaces switchport (new rules_interfaces_switchport.py):
+  [x] B1 dtp (2026-12-13, decided by me): Administrative Mode dynamic auto/desirable MEDIUM, trunk with
+      Negotiation of Trunking On LOW, else nothing; Switchport Disabled skipped. Fix by Operational Mode (trunk:
+      mode trunk + nonegotiate, else mode access). Short port names as printed. B1a sample [x], B1b rule [x]:
+      check_dtp in rules_interfaces_switchport.py, called in run_rules' switchport block (not behind the
+      running-config guard: a show command isn't cut down by privilege). SW1: Et0/1 and Et0/3 MEDIUM.
+  [x] B2 native-vlan-1 (2026-12-13, MEDIUM, decided by me): check_native_vlan, only ports with Administrative
+      Mode "trunk" (decided by me: configured, even if down; a dynamic port that negotiated a trunk only gets
+      B1's finding). Native VLAN 1 untagged = one finding per port; "Administrative Native VLAN tagging:
+      enabled" = none (decided by me). SW1 has no configured trunk now, so no finding.
+  [ ] B3 access-vlan-1
+  show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up (MEDIUM, decided by me).
+  Left out of v1: vtp-server-client, port-security, ssh-version.
   Findings never quote a password, hash or SNMP community.
   Every new rule is wired so run_rules runs it, in the same step (decided by me 2026-12-10): a running-config
   rule in run_running_config_rules, any other in its command's block in run_rules. Tested through
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1039 passed.
+  Expected: 1049 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

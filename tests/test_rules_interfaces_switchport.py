@@ -7,19 +7,27 @@ import pytest
 
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowInterfacesSwitchport
-from netaudit.rules.rules_interfaces_switchport import check_dtp
+from netaudit.rules.rules_interfaces_switchport import check_dtp, check_native_vlan
 
 SAMPLES = Path(__file__).parent / "samples"
 
 
-def switchport(administrative_mode: str, operational_mode: str, negotiation: str) -> ParseShowInterfacesSwitchport:
-    """Parsed output for one port, Et0/1, with only the lines check_dtp reads."""
+def switchport(
+    administrative_mode: str,
+    operational_mode: str,
+    negotiation: str,
+    native_vlan: str = "1 (default)",
+    native_tagging: str = "disabled",
+) -> ParseShowInterfacesSwitchport:
+    """Parsed output for one port, Et0/1, with only the lines the rules read."""
     return ParseShowInterfacesSwitchport(
         "Name: Et0/1\n"
         "Switchport: Enabled\n"
         f"Administrative Mode: {administrative_mode}\n"
         f"Operational Mode: {operational_mode}\n"
         f"Negotiation of Trunking: {negotiation}\n"
+        f"Trunking Native Mode VLAN: {native_vlan}\n"
+        f"Administrative Native VLAN tagging: {native_tagging}\n"
     )
 
 
@@ -71,3 +79,34 @@ def test_lab_sample_dynamic_auto_ports() -> None:
         ("Et0/1", Severity.MEDIUM),
         ("Et0/3", Severity.MEDIUM),
     ]
+
+
+@pytest.mark.parametrize("operational_mode", ["trunk", "down"])
+def test_trunk_with_native_vlan_1_is_a_medium_finding(operational_mode: str) -> None:
+    """A port configured as a trunk with the default native VLAN, working or down."""
+    findings = check_native_vlan("192.0.2.11", switchport("trunk", operational_mode, "Off"))
+    assert [(finding.where, finding.severity) for finding in findings] == [("Et0/1", Severity.MEDIUM)]
+    assert findings[0].rule == "native-vlan-1"
+    assert "interface Et0/1\n switchport trunk native vlan <unused VLAN>\n" in findings[0].fix
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        switchport("trunk", "trunk", "Off", native_vlan="999 (NATIVE-UNUSED)"),  # another native VLAN
+        switchport("trunk", "trunk", "Off", native_tagging="enabled"),  # the native VLAN is tagged
+        switchport("dynamic auto", "trunk", "On"),  # negotiated a trunk, not configured as one (B1's finding)
+        switchport("static access", "static access", "Off"),  # an access port prints native VLAN 1 too
+        ParseShowInterfacesSwitchport("Name: Et0/1\nSwitchport: Disabled\n"),  # a routed port
+        ParseShowInterfacesSwitchport("Name: Et0/1\nAdministrative Mode: trunk\n"),  # no native VLAN line
+    ],
+)
+def test_ports_without_an_untagged_native_vlan_1_trunk_are_no_finding(facts: ParseShowInterfacesSwitchport) -> None:
+    """Not a configured trunk, another native VLAN, or a tagged one: nothing to report."""
+    assert check_native_vlan("192.0.2.11", facts) == []
+
+
+def test_lab_sample_has_no_trunk_so_no_native_vlan_finding() -> None:
+    """SW1's ports are all access or dynamic auto now (no configured trunk): no finding."""
+    output = (SAMPLES / "show_interfaces_switchport_iol_l2.txt").read_text(encoding="utf-8")
+    assert check_native_vlan("192.0.2.11", ParseShowInterfacesSwitchport(output)) == []

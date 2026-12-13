@@ -74,3 +74,47 @@ def check_dtp(host_ip: str, facts: ParseShowInterfacesSwitchport) -> list[Findin
             )
         )
     return findings
+
+
+def check_native_vlan(host_ip: str, facts: ParseShowInterfacesSwitchport) -> list[Finding]:
+    """Trunks whose native VLAN is VLAN 1: its frames cross the trunk untagged, so a double-tagged frame from an
+    access port in VLAN 1 can hop into another VLAN, and VLAN 1 also carries the switches' own control traffic.
+
+    Only ports configured as trunks (Administrative Mode "trunk", even while the link is down): an access port
+    prints a native VLAN too, but it means nothing there. One MEDIUM finding per trunk with native VLAN 1. No
+    finding when "Administrative Native VLAN tagging" is enabled (the native VLAN is tagged, so double tagging
+    doesn't work), or when the native VLAN line is missing or isn't a number."""
+    findings = []
+    for port in facts.ports:
+        fields = facts.ports[port]
+        if "Administrative Mode" not in fields or fields["Administrative Mode"] != "trunk":
+            continue  # not configured as a trunk
+        if "Trunking Native Mode VLAN" not in fields:
+            continue  # nothing to judge
+        words = fields["Trunking Native Mode VLAN"].split()  # "1 (default)" -> ["1", "(default)"]
+        if len(words) == 0 or words[0] != "1":
+            continue  # another native VLAN, or nothing printed: no finding
+        if "Administrative Native VLAN tagging" in fields and fields["Administrative Native VLAN tagging"] == "enabled":
+            continue  # the native VLAN is tagged too: double tagging doesn't work
+        findings.append(
+            Finding(
+                rule="native-vlan-1",
+                host_ip=host_ip,
+                severity=Severity.MEDIUM,
+                problem=(
+                    f"Trunk {port} has native VLAN 1: its frames cross the trunk untagged, so a double-tagged "
+                    "frame from an access port in VLAN 1 can hop into another VLAN."
+                ),
+                fix=(
+                    "Use a VLAN that no access port is in, and change both ends of the link in the same step: a "
+                    "native VLAN mismatch makes spanning tree block the VLANs on the link.\n"
+                    "configure terminal\n"
+                    "vlan <unused VLAN>\n name NATIVE-UNUSED\nexit\n"
+                    f"interface {port}\n switchport trunk native vlan <unused VLAN>\nend\n"
+                    "copy running-config startup-config"
+                ),
+                where=port,
+                origin_command="show interfaces switchport",
+            )
+        )
+    return findings
