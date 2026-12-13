@@ -164,7 +164,15 @@ Update this section in the commit of every step.
       (None): reported, "unknown" in the text. CDP can be faked to hide a port (accepted). LLDP: left out of v1.
       In the lab both access ports have a network neighbor, so no finding. The CDP block in run_rules moved
       above the running-config block.
-  [ ] A8 exec-timeout
+  [x] A8 exec-timeout (2026-12-13): each "line con/aux/vty" section, one LOW finding each (all LOW, decided by
+      me): no exec-timeout line (IOS's default 10 minutes is too long, decided by me), more than
+      MAX_EXEC_TIMEOUT_SECONDS (300, decided by me), or never ("exec-timeout 0 0", "no exec-timeout"). Skipped:
+      "no exec", and a vty with "transport input none" (on the console it only controls reverse telnet, so the
+      console is still checked: not verified on a device). Console included (decided by me). session-timeout
+      and absolute-timeout: left out. Not verified: whether IOS prints "no exec-timeout" or "exec-timeout 0 0".
+  [ ] Next (idea by me 2026-12-13, to plan): one function loops over the line sections once and calls each
+      line check (weak password on lines, vty-telnet, vty-access-class, exec-timeout) per section, with an if
+      choosing which apply.
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
   (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
@@ -174,7 +182,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1011 passed.
+  Expected: 1026 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

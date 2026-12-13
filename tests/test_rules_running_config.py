@@ -10,6 +10,7 @@ from netaudit.parsers import ParseShowCdpNeighborsDetail, ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_cdp_on_access_ports,
+    check_exec_timeout,
     check_http_server,
     check_running_config_complete,
     check_snmp_community,
@@ -392,7 +393,7 @@ def test_lab_sample_vty_has_no_access_class() -> None:
 
 def test_runner_at_level_15_runs_the_vty_access_class_rule() -> None:
     """A vty with SSH but no ACL in a complete config is found through the runner."""
-    facts = ParseShowRunningConfig("line vty 0 4\n transport input ssh\n" + HTTP_OFF + "end\n")
+    facts = ParseShowRunningConfig("line vty 0 4\n transport input ssh\n exec-timeout 5 0\n" + HTTP_OFF + "end\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["vty-access-class"]
 
@@ -564,3 +565,75 @@ def test_lab_sample_access_ports_have_network_neighbors() -> None:
     facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
     cdp_text = (SAMPLES / "show_cdp_neighbors_detail_iol_l2.txt").read_text(encoding="utf-8")
     assert check_cdp_on_access_ports("192.0.2.11", facts, ParseShowCdpNeighborsDetail(cdp_text)) == []
+
+
+@pytest.mark.parametrize("timeout", ["exec-timeout 3 0", "exec-timeout 5 0", "exec-timeout 4 59"])
+def test_exec_timeout_of_5_minutes_or_less_is_no_finding(timeout: str) -> None:
+    """At most MAX_EXEC_TIMEOUT_SECONDS: idle sessions close soon enough."""
+    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n {timeout}\n")
+    assert check_exec_timeout("192.0.2.11", config) == []
+
+
+@pytest.mark.parametrize(
+    "timeout_line",
+    [
+        "",  # no exec-timeout line: IOS's default of 10 minutes
+        " exec-timeout 5 1\n",  # one second over
+        " exec-timeout 10 0\n",  # the default, written out
+        " exec-timeout 60\n",  # seconds left out
+        " exec-timeout 0 0\n",  # never
+        " no exec-timeout\n",  # never
+    ],
+)
+def test_long_missing_or_no_exec_timeout_is_a_low_finding(timeout_line: str) -> None:
+    """Longer than 5 minutes, IOS's 10-minute default, or never: one LOW finding for the section."""
+    config = ParseShowRunningConfig("line vty 0 4\n login local\n" + timeout_line)
+    findings = check_exec_timeout("192.0.2.11", config)
+    assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.LOW)]
+    assert findings[0].rule == "exec-timeout"
+    assert "line vty 0 4\n exec-timeout 5 0\n" in findings[0].fix
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "line aux 0\n no exec\n",  # no EXEC session on the line
+        "line vty 0 4\n transport input none\n",  # no remote login
+    ],
+)
+def test_lines_without_a_session_are_no_exec_timeout_finding(config: str) -> None:
+    """Nobody gets a session on these lines, so there is nothing to time out."""
+    assert check_exec_timeout("192.0.2.11", ParseShowRunningConfig(config)) == []
+
+
+def test_console_with_transport_input_none_is_still_checked() -> None:
+    """On the console, transport input only controls reverse telnet: a local session still opens."""
+    config = ParseShowRunningConfig("line con 0\n transport input none\n")
+    assert [finding.where for finding in check_exec_timeout("192.0.2.11", config)] == ["line con 0"]
+
+
+def test_each_line_section_gets_its_own_exec_timeout_finding() -> None:
+    """con, aux and vty are each checked on their own; a non-line section is not checked."""
+    config = ParseShowRunningConfig(
+        "interface Ethernet0/1\n description not a line\n"
+        "line con 0\n exec-timeout 0 0\n"
+        "line aux 0\n"
+        "line vty 0 4\n exec-timeout 5 0\n"
+        "line vty 5 15\n exec-timeout 15 0\n"
+    )
+    findings = check_exec_timeout("192.0.2.11", config)
+    assert [finding.where for finding in findings] == ["line con 0", "line aux 0", "line vty 5 15"]
+
+
+def test_lab_sample_lines_have_no_exec_timeout() -> None:
+    """The sample's con 0, aux 0 and vty 0 4 have no exec-timeout line, as on SW1: three LOW findings."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    findings = check_exec_timeout("192.0.2.11", facts)
+    assert [finding.where for finding in findings] == ["line con 0", "line aux 0", "line vty 0 4"]
+
+
+def test_runner_at_level_15_runs_the_exec_timeout_rule() -> None:
+    """A console without exec-timeout in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("line con 0\n logging synchronous\n" + HTTP_OFF + "end\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["exec-timeout"]

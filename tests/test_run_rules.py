@@ -137,6 +137,7 @@ def test_run_rules_runs_every_running_config_rule() -> None:
     assert sorted(finding.rule for finding in findings) == [
         "bpdu-guard",
         "cdp-on-access-ports",
+        "exec-timeout",
         "http-server",
         "snmp-community",
         "vty-access-class",
