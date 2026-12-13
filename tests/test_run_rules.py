@@ -87,7 +87,11 @@ def test_run_rules_runs_the_bpdu_guard_rule_on_the_running_config() -> None:
     (a failed show version must not stop the running-config rules)."""
     outputs = {
         "show privilege": "Current privilege level is 15\n",
-        "show running-config": "interface Ethernet0/2\n switchport mode access\nend\n",
+        "show running-config": (
+            "interface Ethernet0/2\n switchport mode access\n"
+            "no ip http server\nno ip http secure-server\n"  # so http-server finds nothing
+            "end\n"
+        ),
     }
     findings = run_rules("192.0.2.11", outputs, None, NOW)
     assert [finding.rule for finding in findings] == ["bpdu-guard"]
@@ -124,12 +128,14 @@ def test_run_rules_runs_every_running_config_rule() -> None:
             "enable password 7 0822455D0A16\n"
             "interface Ethernet0/2\n switchport mode access\n"
             "line vty 0 4\n transport input telnet\n"  # Telnet, and no access-class
+            "ip http server\nno ip http secure-server\n"  # plain HTTP on, HTTPS off
             "end\n"
         ),
     }
     findings = run_rules("192.0.2.11", outputs, None, NOW)
     assert sorted(finding.rule for finding in findings) == [
         "bpdu-guard",
+        "http-server",
         "vty-access-class",
         "vty-telnet",
         "weak-password-storage",

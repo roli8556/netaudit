@@ -248,6 +248,57 @@ def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[
     return findings
 
 
+# The two web servers IOS can run: the config line that turns each on, its severity when on, and why.
+HTTP_SERVERS = (
+    ("ip http server", Severity.HIGH,
+     "the web server over plain HTTP: logins and everything else cross the network unencrypted"),
+    ("ip http secure-server", Severity.MEDIUM,
+     "the web server over HTTPS: encrypted, but a web management interface someone can attack"),
+)
+
+
+def check_http_server(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """The device's web servers (HTTP and HTTPS), each checked on its own.
+
+    "ip http server" in the config is one HIGH finding, "ip http secure-server" one MEDIUM. A printed
+    "no ..." line: no finding. Neither line: one INFO finding, because the default differs by platform and
+    version (on for some Catalyst models, off in others) and the running-config doesn't show defaults."""
+    findings = []
+    for command, severity_when_on, description in HTTP_SERVERS:
+        if command in facts.sections:  # exact top-level line, so "ip http server" never matches secure-server
+            severity = severity_when_on
+            problem = f"The device runs {description}."
+            fix = (
+                "First check that nothing uses the web UI (RESTCONF needs ip http secure-server).\n"
+                f"configure terminal\nno {command}\nend\n"
+                "copy running-config startup-config"
+            )
+        elif "no " + command in facts.sections:
+            continue  # turned off, and the config says so: no finding
+        else:
+            severity = Severity.INFO
+            problem = (
+                f"Neither '{command}' nor 'no {command}' is in the config: whether it runs depends on the "
+                "platform's and IOS version's default."
+            )
+            fix = (
+                "Check with show ip http server status. If it isn't needed, turn it off explicitly:\n"
+                f"configure terminal\nno {command}\nend\n"
+                "copy running-config startup-config"
+            )
+        findings.append(
+            Finding(
+                rule="http-server",
+                host_ip=host_ip,
+                severity=severity,
+                problem=problem,
+                fix=fix,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
 def check_running_config_complete(
     host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
 ) -> list[Finding]:
@@ -307,4 +358,5 @@ def run_running_config_rules(
     findings.extend(check_weak_password_storage(host_ip, facts))
     findings.extend(check_vty_telnet(host_ip, facts))
     findings.extend(check_vty_access_class(host_ip, facts))
+    findings.extend(check_http_server(host_ip, facts))
     return findings

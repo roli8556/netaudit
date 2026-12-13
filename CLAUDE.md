@@ -136,7 +136,13 @@ Update this section in the commit of every step.
       also MEDIUM (decided by me; that IOS then permits everyone is not verified). transport input none: left
       out. out and ipv6 access-class don't count. The defined ACLs are collected first, in a set, then each vty
       section is checked against it (decided by me).
-  [ ] A5 http-server
+  [x] A5 http-server (2026-12-13): "ip http server" HIGH, "ip http secure-server" MEDIUM, each checked on its
+      own (HTTP_SERVERS). A printed "no ..." line: nothing. Neither line: INFO (decided by me after a search:
+      the default differs, Cisco's docs say on for Catalyst 9000/9200, off in others). Not verified on a
+      device: that IOS prints "no ip http server" when it's off on a platform where it's on by default.
+      The authoritative source is show ip http server status (not collected: future work). Naming the
+      web server advisories that list the device's version in the finding: dropped for now (decided by me).
+      Tests whose config tests another rule add both "no" lines (HTTP_OFF), so they find only their rule.
   [ ] A6 snmp-community  [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
@@ -147,7 +153,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 976 passed.
+  Expected: 982 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

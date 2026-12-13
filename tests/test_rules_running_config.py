@@ -9,6 +9,7 @@ from netaudit.findings import Severity
 from netaudit.parsers import ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
+    check_http_server,
     check_running_config_complete,
     check_vty_access_class,
     check_vty_telnet,
@@ -17,6 +18,8 @@ from netaudit.rules.rules_running_config import (
 )
 
 SAMPLES = Path(__file__).parent / "samples"
+# Both web servers explicitly off: added to configs that test another rule, so http-server finds nothing
+HTTP_OFF = "no ip http server\nno ip http secure-server\n"
 
 
 def test_access_port_without_bpdu_guard_is_a_medium_finding() -> None:
@@ -152,7 +155,7 @@ def test_runner_below_15_returns_only_the_guard() -> None:
 
 def test_runner_at_level_15_runs_the_password_rule() -> None:
     """A weak password in a complete config is found through the runner."""
-    facts = ParseShowRunningConfig("enable password 7 0822455D0A16\nend\n")
+    facts = ParseShowRunningConfig("enable password 7 0822455D0A16\n" + HTTP_OFF + "end\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["weak-password-storage"]
 
@@ -375,6 +378,47 @@ def test_lab_sample_vty_has_no_access_class() -> None:
 
 def test_runner_at_level_15_runs_the_vty_access_class_rule() -> None:
     """A vty with SSH but no ACL in a complete config is found through the runner."""
-    facts = ParseShowRunningConfig("line vty 0 4\n transport input ssh\nend\n")
+    facts = ParseShowRunningConfig("line vty 0 4\n transport input ssh\n" + HTTP_OFF + "end\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["vty-access-class"]
+
+
+@pytest.mark.parametrize(
+    "config, severity",
+    [
+        ("ip http server\nno ip http secure-server\n", Severity.HIGH),  # plain HTTP
+        ("no ip http server\nip http secure-server\n", Severity.MEDIUM),  # HTTPS
+    ],
+)
+def test_web_server_on_is_one_finding(config: str, severity: Severity) -> None:
+    """A server turned on is one finding; the other, turned off explicitly, gives none."""
+    findings = check_http_server("192.0.2.11", ParseShowRunningConfig(config))
+    assert [finding.severity for finding in findings] == [severity]
+    assert findings[0].rule == "http-server"
+
+
+def test_both_web_servers_off_is_no_finding() -> None:
+    """Both "no" lines printed: the config says both are off."""
+    assert check_http_server("192.0.2.11", ParseShowRunningConfig(HTTP_OFF)) == []
+
+
+def test_web_server_not_in_config_is_one_info_finding_each() -> None:
+    """Neither line for either server: the default decides, so one INFO finding per server."""
+    findings = check_http_server("192.0.2.11", ParseShowRunningConfig("hostname Switch\n"))
+    assert [finding.severity for finding in findings] == [Severity.INFO, Severity.INFO]
+    assert "'ip http server'" in findings[0].problem
+    assert "'ip http secure-server'" in findings[1].problem
+
+
+def test_lab_sample_runs_both_web_servers() -> None:
+    """The sample has ip http server and ip http secure-server, as on SW1: one HIGH and one MEDIUM."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    findings = check_http_server("192.0.2.11", facts)
+    assert [finding.severity for finding in findings] == [Severity.HIGH, Severity.MEDIUM]
+
+
+def test_runner_at_level_15_runs_the_http_server_rule() -> None:
+    """Plain HTTP in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("ip http server\nno ip http secure-server\nend\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["http-server"]
