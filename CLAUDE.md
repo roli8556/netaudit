@@ -220,10 +220,12 @@ Update this section in the commit of every step.
       Excel). Logs "Exported an unencrypted ... report to <path>", PROJECT, SECURITY (decided by me). The project
       folder's name, not config.name (any text, may hold / or :). advisories_checked from the menu (decided by
       me). Tests fix datetime.now() with FixedDatetime (a datetime subclass) through monkeypatch.
-  [ ] R4a choose_scan (refactor of run_check_scan_menu)
+  [x] R4a (2026-12-13): Menu.choose_scan() -> Scan | None, the scan list and number question moved out of
+      run_check_scan_menu (which now calls it). Prompt "Number of the scan (q to go back): " (no verb, decided by
+      me). None = no scans (says so) or q; ValueError for a number not in the list.
   [ ] R4b "R. Export report" in the scan menu
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1099 passed.
+  Expected: 1107 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

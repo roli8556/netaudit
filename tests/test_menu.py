@@ -1479,6 +1479,45 @@ def test_check_scan_menu_without_scans_asks_nothing(
     assert "No scans stored on disk." in capsys.readouterr().out
 
 
+def test_choose_scan_returns_the_scan_with_that_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """The scans are listed with number, time and summary, and the number picks that scan."""
+    second = two_saved_scans(two_hosts)
+    fake_input(monkeypatch, ["2"])
+    assert two_hosts.choose_scan() is second
+    assert "  2. 2026-01-02 11:30:00: StaticScan: 1 hosts" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["q", "Q"])
+def test_choose_scan_q_returns_none(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str) -> None:
+    """q (either case) goes back: no scan."""
+    two_saved_scans(two_hosts)
+    fake_input(monkeypatch, [answer])
+    assert two_hosts.choose_scan() is None
+
+
+def test_choose_scan_without_scans_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """No scans: it says so and returns None without asking for a number."""
+    two_hosts.project.scans = []
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
+    assert two_hosts.choose_scan() is None
+    assert "No scans stored on disk." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["0", "3", "x", "²"])
+def test_choose_scan_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str
+) -> None:
+    """0 would be index -1 (the last scan), 3 is past the end, and non-numbers: all a ValueError."""
+    two_saved_scans(two_hosts)
+    fake_input(monkeypatch, [answer])
+    with pytest.raises(ValueError, match="is not a scan number from 1 to 2"):
+        two_hosts.choose_scan()
+
+
 def test_project_menu_opens_the_scan_menu(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
 ) -> None:

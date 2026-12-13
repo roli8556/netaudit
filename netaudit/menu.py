@@ -198,26 +198,15 @@ class Menu:
                 print("Please type 1, c or q.", file=sys.stderr)
 
     def run_check_scan_menu(self) -> None:
-        """Show the project's scans, ask for the number of one, then whether to check all its hosts or one,
-        check it and print its findings.
+        """Pick a scan with choose_scan, ask whether to check all its hosts or one, check it and print its findings.
 
-        The list is project.scans: the scans loaded with the project plus those made since. For one host, every IP
-        in the scan can be picked, also one removed from the project since. A host the scan couldn't connect to
-        isn't checked (no data): the menu says so. q goes back. Raises ValueError for a number that isn't in a
-        list, an answer that isn't a or o, or a damaged index.json, and OSError if index.json can't be read
-        (project_menu shows both)."""
-        if not self.project.scans:
-            print("No scans stored on disk.")
+        For one host, every IP in the scan can be picked, also one removed from the project since. A host the scan
+        couldn't connect to isn't checked (no data): the menu says so. q goes back. Raises ValueError for a number
+        that isn't in a list, an answer that isn't a or o, or a damaged index.json, and OSError if index.json
+        can't be read (project_menu shows both)."""
+        scan = self.choose_scan()
+        if scan is None:  # no scans, or q
             return
-        for number, scan in enumerate(self.project.scans, start=1):
-            print(f"  {number}. {scan.performed_at:%Y-%m-%d %H:%M:%S}: {scan.summary()}")
-        answer = self.ask("Number of the scan to check (q to go back): ")
-        if answer.lower() == "q":
-            return
-        # isascii first: isdigit alone would accept ², which int() refuses
-        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(self.project.scans):
-            raise ValueError(f"{answer!r} is not a scan number from 1 to {len(self.project.scans)}")
-        scan = self.project.scans[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
         host_ip = None  # None = every host in the scan
         which = input("Check all hosts or one? [A/o]: ").strip().lower()
         if which not in ("", "a", "o"):
@@ -238,6 +227,25 @@ class Menu:
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)
+
+    def choose_scan(self) -> Scan | None:
+        """Show the project's scans (number, time, summary) and ask for the number of one. Returns that scan, or
+        None if the project has no scans (says so) or the user typed q.
+
+        The list is project.scans: the scans loaded with the project plus those made since. Raises ValueError
+        for a number that isn't in the list (project_menu shows it)."""
+        if not self.project.scans:
+            print("No scans stored on disk.")
+            return None
+        for number, scan in enumerate(self.project.scans, start=1):
+            print(f"  {number}. {scan.performed_at:%Y-%m-%d %H:%M:%S}: {scan.summary()}")
+        answer = self.ask("Number of the scan (q to go back): ")
+        if answer.lower() == "q":
+            return None
+        # isascii first: isdigit alone would accept ², which int() refuses
+        if not answer.isascii() or not answer.isdigit() or not 1 <= int(answer) <= len(self.project.scans):
+            raise ValueError(f"{answer!r} is not a scan number from 1 to {len(self.project.scans)}")
+        return self.project.scans[int(answer) - 1]  # the list shows 1, 2, 3..., the list index starts at 0
 
     def run_scan_menu(self, scan: Scan) -> None:
         """Run scan on the hosts that logged in at the last connectivity check and print its summary.
