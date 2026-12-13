@@ -190,7 +190,12 @@ Update this section in the commit of every step.
       me): Administrative Mode "static access" (also down or shut down: not visible in this command), or
       dynamic and not trunking now. Trunks, private VLAN and routed ports are left out (their Access Mode VLAN
       isn't used). SW1: Et0/1 and Et0/3 (dynamic auto, working as access in VLAN 1).
-  show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up (MEDIUM, decided by me).
+  show interfaces (new rules_show_interfaces.py):
+  [x] C1 unused-port-not-shutdown (2026-12-13, MEDIUM; renamed from unused-port-up by me: the port is down, not
+      up): check_unused_port_not_shutdown, one finding per interface with port_state "notconnect". err-disabled:
+      no finding (decided by me: a different problem). One command only (decided by me): a trunk or uplink that
+      is down looks the same, so the fix says to check that first. SW1: all connected, no finding.
+      Future work ideas: a rule on err-disabled ports; skipping configured trunks with the switchport facts.
   Left out of v1: vtp-server-client, port-security, ssh-version.
   Findings never quote a password, hash or SNMP community.
   Every new rule is wired so run_rules runs it, in the same step (decided by me 2026-12-10): a running-config
@@ -198,7 +203,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1061 passed.
+  Expected: 1068 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -610,7 +615,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
   `rules_show_version.py` (the rules on show version), `rules_interfaces_switchport.py` (the rules on
-  show interfaces switchport), `rules_running_config.py` (the rules on the
+  show interfaces switchport), `rules_show_interfaces.py` (the rules on show interfaces),
+  `rules_running_config.py` (the rules on the
   running-config, plus the guard check_running_config_complete and run_running_config_rules, which runs
   them only on a complete config), `run_rules.py` (run_rules: parses the outputs and runs
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].

@@ -24,6 +24,7 @@ from netaudit.rules.rules_show_version import (
     check_uptime,
 )
 from netaudit.rules.rules_interfaces_switchport import check_access_vlan, check_dtp, check_native_vlan
+from netaudit.rules.rules_show_interfaces import check_unused_port_not_shutdown
 from netaudit.rules.rules_running_config import (
     check_cdp_on_access_ports,
     check_running_config_complete,
@@ -78,7 +79,7 @@ def run_rules(
         findings.extend(check_access_vlan(host_ip, show_interfaces_switchport_facts))
     if "show interfaces" in outputs:
         show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
-        # No rules on it yet.
+        findings.extend(check_unused_port_not_shutdown(host_ip, show_interfaces_facts))
     if "show vlan" in outputs:
         show_vlan_facts = ParseShowVlan(outputs["show vlan"])
         # No rules on it yet: the unused ports rule comes here (with show interfaces).

@@ -179,9 +179,10 @@ def test_run_rules_with_only_show_cdp_neighbors_detail_finds_nothing_yet() -> No
     assert run_rules("192.0.2.11", {"show cdp neighbors detail": ""}, None, NOW) == []
 
 
-def test_run_rules_with_only_show_interfaces_finds_nothing_yet() -> None:
-    """Its facts are parsed on their own, but no rule uses them yet."""
-    assert run_rules("192.0.2.11", {"show interfaces": ""}, None, NOW) == []
+def test_run_rules_runs_the_unused_port_rule_on_show_interfaces() -> None:
+    """A port with nothing connected in show interfaces is found through run_rules."""
+    outputs = {"show interfaces": "GigabitEthernet1/0/2 is down, line protocol is down (notconnect) \n"}
+    assert [finding.rule for finding in run_rules("192.0.2.11", outputs, None, NOW)] == ["unused-port-not-shutdown"]
 
 
 def test_run_rules_with_only_show_vlan_finds_nothing_yet() -> None:
