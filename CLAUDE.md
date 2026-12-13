@@ -226,6 +226,8 @@ Update this section in the commit of every step.
   [x] R4b (2026-12-13): "R. Export report" in the scan menu, Menu.run_export_report_menu: choose_scan, "Text or
       CSV? [T/c]", the folder (ask + expanduser, must exist: checked before the warning), "The report is NOT
       encrypted ..." and "Write it to <folder>? [y/N]": only y exports. advisories_checked from index.json.
+  README updated for v1 (2026-12-13): rules table, Reports, Security, Limitations, Future work (replaces the
+  Roadmap). Example and screenshots: added by me after the lab run.
   The report is done. Left for v1 (in this order, suggested): end-to-end run in the lab (SW1 and SW2: scan,
   check, export both kinds; compare with the samples), optional lab checks of the "not verified" items, README
   (what v1 does, install and run, security model, Future work), then merge feature/v1 into main and tag v1.0.
