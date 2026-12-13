@@ -145,11 +145,14 @@ Update this section in the commit of every step.
       Tests whose config tests another rule add both "no" lines (HTTP_OFF), so they find only their rule.
   [x] get_defined_acls(facts) -> set (2026-12-13, decided by me): A4's ACL collection moved into a helper,
       so A6 checks a community's ACL the same way. Not a rule: returns a set, never called by the runner.
-  [ ] A6 snmp-community (planned 2026-12-13, decided by me): one finding per "snmp-server community" line,
+  [x] A6 snmp-community (2026-12-13, decided by me): one finding per "snmp-server community" line,
       the worst of: RW HIGH, guessable string (GUESSABLE_COMMUNITIES) HIGH, RO without a defined IPv4 ACL
       MEDIUM, RO with one LOW (still clear text: SNMPv3). No access word = RO. "view X" and "ipv6 X" skipped.
       Named by number ("snmp-server community #2"), never the string. Trap lines (snmp-server host): left
       out. Not verified: whether newer IOS XE prints the community encrypted or hidden.
+      GUESSABLE_COMMUNITIES extended by me (defaults, common passwords, number runs). A string not in it gets
+      "netaudit only compares the string with a list of common ones" in the problem: not judged strong.
+      Known limit: an ACL named "view" or "ipv6" would be misread (IOS probably refuses those names).
   [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
@@ -160,7 +163,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 983 passed.
+  Expected: 997 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

@@ -129,6 +129,7 @@ def test_run_rules_runs_every_running_config_rule() -> None:
             "interface Ethernet0/2\n switchport mode access\n"
             "line vty 0 4\n transport input telnet\n"  # Telnet, and no access-class
             "ip http server\nno ip http secure-server\n"  # plain HTTP on, HTTPS off
+            "snmp-server community Xy7community-ro RO\n"  # SNMPv2c without an ACL
             "end\n"
         ),
     }
@@ -136,6 +137,7 @@ def test_run_rules_runs_every_running_config_rule() -> None:
     assert sorted(finding.rule for finding in findings) == [
         "bpdu-guard",
         "http-server",
+        "snmp-community",
         "vty-access-class",
         "vty-telnet",
         "weak-password-storage",

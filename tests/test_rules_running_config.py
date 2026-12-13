@@ -11,6 +11,7 @@ from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_http_server,
     check_running_config_complete,
+    check_snmp_community,
     check_vty_access_class,
     check_vty_telnet,
     check_weak_password_storage,
@@ -434,3 +435,67 @@ def test_runner_at_level_15_runs_the_http_server_rule() -> None:
     facts = ParseShowRunningConfig("ip http server\nno ip http secure-server\nend\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["http-server"]
+
+
+ACL_10 = "access-list 10 permit 192.0.2.0 0.0.0.255\n"  # a defined ACL for the community lines below
+
+
+@pytest.mark.parametrize(
+    "config, severity",
+    [
+        (ACL_10 + "snmp-server community Xy7community-rw RW 10\n", Severity.HIGH),  # write access
+        (ACL_10 + "snmp-server community public RO 10\n", Severity.HIGH),  # guessable
+        (ACL_10 + "snmp-server community PassWord RO 10\n", Severity.HIGH),  # guessable in any case
+        ("snmp-server community Xy7community-ro RO\n", Severity.MEDIUM),  # no ACL
+        ("snmp-server community Xy7community-ro RO 20\n", Severity.MEDIUM),  # ACL 20 not defined
+        (ACL_10 + "snmp-server community Xy7community-ro RO 10\n", Severity.LOW),  # defined ACL: still clear text
+        (ACL_10 + "snmp-server community Xy7community-ro 10\n", Severity.LOW),  # no access word = RO
+        (ACL_10 + "snmp-server community Xy7community-ro view V1 RO 10\n", Severity.LOW),  # view name skipped
+        (ACL_10 + "snmp-server community Xy7community-ro RO ipv6 V6ACL 10\n", Severity.LOW),  # ipv6 name skipped
+        ("snmp-server community Xy7community-ro RO ipv6 V6ACL\n", Severity.MEDIUM),  # IPv6 ACL only
+    ],
+)
+def test_snmp_community_is_one_finding(config: str, severity: Severity) -> None:
+    """One community line is one finding, with the worst severity of its problems."""
+    findings = check_snmp_community("192.0.2.11", ParseShowRunningConfig(config))
+    assert [finding.severity for finding in findings] == [severity]
+    assert findings[0].rule == "snmp-community"
+    assert findings[0].where == "snmp-server community #1"
+
+
+def test_no_snmp_community_is_no_finding() -> None:
+    """No community lines: SNMPv1/v2c is off. The lab sample has none either."""
+    assert check_snmp_community("192.0.2.11", ParseShowRunningConfig("snmp-server location Lab\n")) == []
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    assert check_snmp_community("192.0.2.11", facts) == []
+
+
+def test_each_snmp_community_is_its_own_finding() -> None:
+    """Two community lines: two findings, named by their number."""
+    config = "snmp-server community Xy7community-ro RO\nsnmp-server community Xy7community-rw RW\n"
+    findings = check_snmp_community("192.0.2.11", ParseShowRunningConfig(config))
+    assert [finding.where for finding in findings] == ["snmp-server community #1", "snmp-server community #2"]
+    assert [finding.severity for finding in findings] == [Severity.MEDIUM, Severity.HIGH]
+
+
+def test_snmp_findings_never_contain_the_community() -> None:
+    """The string is a secret: it is in no part of any finding, guessable or not."""
+    config = (
+        ACL_10
+        + "snmp-server community Xy7community-ro RO 10\n"
+        + "snmp-server community Xy7community-rw RW\n"
+        + "snmp-server community public RO\n"
+    )
+    findings = check_snmp_community("192.0.2.11", ParseShowRunningConfig(config))
+    assert len(findings) == 3
+    for finding in findings:
+        for text in (finding.problem, finding.fix, finding.where):
+            assert "Xy7community" not in text
+            assert "public" not in text
+
+
+def test_runner_at_level_15_runs_the_snmp_community_rule() -> None:
+    """A community in a complete config is found through the runner."""
+    facts = ParseShowRunningConfig("snmp-server community Xy7community-ro RO\n" + HTTP_OFF + "end\n")
+    rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
+    assert rules == ["snmp-community"]

@@ -305,6 +305,97 @@ def check_http_server(host_ip: str, facts: ParseShowRunningConfig) -> list[Findi
     return findings
 
 
+# Community strings that are defaults or easy to guess, compared in lower case (so "Public" and "PUBLIC" match
+# too). What SNMP scanners try first: defaults, common words, keyboard and number runs. Never shown in a finding.
+GUESSABLE_COMMUNITIES = (
+    # defaults on Cisco and other vendors' devices
+    "public", "private", "cisco", "community", "snmp", "snmpd", "default", "manager", "monitor",
+    "admin", "administrator", "root", "system", "router", "switch", "network", "write", "read",
+    "secret", "security", "test", "guest", "internal", "ilmi", "tivoli", "openview", "mngt",
+    # common passwords
+    "password", "passw0rd", "p@ssw0rd", "letmein", "welcome", "changeme", "qwerty", "abc123",
+    # number runs
+    "0", "1", "123", "1234", "12345", "123456", "1234567", "12345678", "123456789", "0000", "1111",
+)
+
+
+def check_snmp_community(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """SNMPv1/v2c communities: the string is sent in clear text with every request.
+
+    One finding per "snmp-server community" line, with the worst severity of its problems: RW or a guessable
+    string HIGH, RO without a defined IPv4 ACL MEDIUM, RO with one LOW. A line is named by its number in the
+    config, never by its string. No community lines: no finding (SNMPv1/v2c is off)."""
+    defined_acls = get_defined_acls(facts)
+    findings = []
+    number = 0  # community lines seen so far: a finding names its line by number, never by the string
+    for section in facts.sections:
+        words = section.split()
+        if len(words) < 3 or words[0] != "snmp-server" or words[1] != "community":
+            continue
+        number += 1
+        community = words[2]  # the secret: only compared below, never put in a finding
+        access = "RO"  # the IOS default when the line says neither RO nor RW
+        acl = None  # the IPv4 ACL, None = the line has none
+        index = 3  # the words after the string
+        while index < len(words):
+            word = words[index]
+            if word == "view" or word == "ipv6":
+                index += 2  # skip it and its name: a MIB view, or an IPv6 ACL (doesn't filter IPv4)
+                continue
+            if word == "RO" or word == "RW":
+                access = word
+            else:
+                acl = word
+            index += 1
+
+        guessable = community.lower() in GUESSABLE_COMMUNITIES
+        reasons = []
+        if access == "RW":
+            reasons.append("it gives write access: whoever sees the string can change the configuration")
+        if guessable:
+            reasons.append("its string is a default or easy to guess")
+        if acl is None:
+            reasons.append("no ACL limits who can use it")
+        elif acl not in defined_acls:
+            reasons.append(f"its ACL {acl} isn't defined, so it limits nobody")
+        if access == "RW" or guessable:
+            severity = Severity.HIGH
+        elif reasons:  # only ACL reasons are left here
+            severity = Severity.MEDIUM
+        else:
+            severity = Severity.LOW
+
+        where = f"snmp-server community #{number}"
+        problem = f"SNMP community #{number} ({access}) is SNMPv1/v2c: its string crosses the network in clear text"
+        if reasons:
+            problem += "; " + "; ".join(reasons)
+        problem += "."
+        if not guessable:
+            problem += " netaudit only compares the string with a list of common ones, so it may still be weak."
+        findings.append(
+            Finding(
+                rule="snmp-community",
+                host_ip=host_ip,
+                severity=severity,
+                problem=problem,
+                fix=(
+                    "Move to SNMPv3 (authenticated and encrypted), limited to your SNMP managers. Set up the "
+                    "managers for v3 first, or monitoring stops.\n"
+                    "configure terminal\n"
+                    "ip access-list standard SNMP-MANAGERS\n permit <SNMP manager address>\nexit\n"
+                    "snmp-server group SNMPV3-RO v3 priv access SNMP-MANAGERS\n"
+                    "snmp-server user <user> SNMPV3-RO v3 auth sha <auth password> priv aes 128 <priv password>\n"
+                    f"no snmp-server community <the string from line #{number}>\n"
+                    "end\n"
+                    "copy running-config startup-config"
+                ),
+                where=where,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
 def check_running_config_complete(
     host_ip: str, facts: ParseShowRunningConfig, privilege_level: int | None
 ) -> list[Finding]:
@@ -365,4 +456,5 @@ def run_running_config_rules(
     findings.extend(check_vty_telnet(host_ip, facts))
     findings.extend(check_vty_access_class(host_ip, facts))
     findings.extend(check_http_server(host_ip, facts))
+    findings.extend(check_snmp_community(host_ip, facts))
     return findings
