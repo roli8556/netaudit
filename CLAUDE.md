@@ -76,7 +76,7 @@ tested and committed before the next.
 10. SNMP / traffic analysis.
 11. Known vulnerabilities: Cisco's public CSAF advisories, downloaded and compared locally (see V below).
 
-### Milestone v1.0 (started 2026-12-10, target 20-22 December)
+### Milestone v1.0 (started 2026-12-10, target 20-22 December). DONE: released 2026-12-13, tag v1.0 on main
 A small, finished config auditor: collect the configuration, check it against common Cisco hardening (management
 access, passwords, switchport and spanning-tree protections), and export a readable report with suggested fixes.
 Same scan -> parse -> rules -> findings design, read-only, same security standards. Samples made up or sanitized.
@@ -91,7 +91,14 @@ anything that turns into a big new feature.
 Update this section in the commit of every step.
 
 ### Start here next session
-- Branch: `feature/v1` (Milestone v1.0, see Roadmap). `feature/ssh-connect` was merged to `main` 2026-12-10 when
+- v1.0 is released (2026-12-13): feature/v1 merged into main (--no-ff), tagged v1.0, both pushed. 1118 tests pass.
+  The remote feature/v1 branch is behind (still at c8b67c8): delete it (git push origin --delete feature/v1) or
+  push it, not decided yet.
+- Next: not decided yet. Each new piece of work gets its own branch from main. Candidates: lab checks of the
+  "not verified on a device" items (no ip http server, no exec-timeout, transport input none on the console),
+  the postponed parser review (00 below), or an item from the README's Future work.
+- The v1 notes below are history, kept as the record of what was decided and why.
+- Branch (until 2026-12-13): `feature/v1` (Milestone v1.0, see Roadmap). `feature/ssh-connect` was merged to `main` 2026-12-10 when
   v1 started; what was left of Milestone 2 continues in v1. README.md is for GitHub visitors: update it when a
   feature lands.
 - [x] v1 step 1 (2026-12-10): ParseShowPrivilege.level (int 0-15, None = line not printed or out of range;
@@ -231,7 +238,7 @@ Update this section in the commit of every step.
   samples predicted). Screenshots may show the virtual lab's private IPs and a local path (decided by me
   2026-12-13): it's a lab on my laptop. Samples in tests/samples/ stay sanitized. The run showed two fixes, done:
   bpdu-guard findings set where, known-vulnerability fixes don't start with an empty line.
-  The report is done. Left for v1 (in this order, suggested): end-to-end run in the lab (SW1 and SW2: scan,
+  [x] All done 2026-12-13 (lab run, README, merge, tag). Was left for v1 then: end-to-end run in the lab (SW1 and SW2: scan,
   check, export both kinds; compare with the samples), optional lab checks of the "not verified" items, README
   (what v1 does, install and run, security model, Future work), then merge feature/v1 into main and tag v1.0.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
