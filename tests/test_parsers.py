@@ -262,6 +262,23 @@ def test_interfaces_switchport_ignores_fields_before_the_first_port() -> None:
     assert ParseShowInterfacesSwitchport("Switchport: Enabled\n").ports == {}
 
 
+def test_interfaces_switchport_lab_sample() -> None:
+    """The real SW1 output: four ports, every field read, and "Capture Mode Disabled" (no ": ") skipped.
+    Et0/1 and Et0/3 are dynamic auto, operating as access ports (auto on both ends never forms a trunk)."""
+    output = (SAMPLES / "show_interfaces_switchport_iol_l2.txt").read_text(encoding="utf-8")
+    ports = ParseShowInterfacesSwitchport(output).ports
+    assert list(ports) == ["Et0/0", "Et0/1", "Et0/2", "Et0/3"]
+    assert ports["Et0/0"]["Administrative Mode"] == "static access"
+    assert ports["Et0/0"]["Negotiation of Trunking"] == "Off"
+    assert ports["Et0/0"]["Access Mode VLAN"] == "99 (MGMT)"
+    assert ports["Et0/1"]["Administrative Mode"] == "dynamic auto"
+    assert ports["Et0/1"]["Operational Mode"] == "static access"
+    assert ports["Et0/1"]["Negotiation of Trunking"] == "On"
+    assert ports["Et0/3"]["Appliance trust"] == "none"  # the last line of the last port
+    assert "Capture Mode Disabled" not in ports["Et0/0"]
+    assert len(ports["Et0/0"]) == 24  # the block has 25 lines with ": ", one of them the Name line
+
+
 def test_empty_cdp_neighbors_detail_output() -> None:
     """No neighbors (or nothing printed) is an empty list, never None, and CDP counts as on."""
     facts = ParseShowCdpNeighborsDetail("")

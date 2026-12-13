@@ -176,7 +176,10 @@ Update this section in the commit of every step.
       check_vty_access_class also gets get_defined_acls's set (made once). The runner calls check_lines.
       Findings now come section by section. Weak passwords stay their own rule (enable and username too).
       A new check on line sections goes in check_lines, not in the runner.
-  show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
+  show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp (planned 2026-12-13, decided by
+      me): Administrative Mode dynamic auto/desirable MEDIUM, trunk with Negotiation of Trunking On LOW, else
+      nothing; Switchport Disabled skipped. Fix by Operational Mode (trunk: mode trunk + nonegotiate, else
+      mode access). Short port names as printed. B1a sample [x], B1b rule [ ].  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
   (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
   Findings never quote a password, hash or SNMP community.
@@ -185,7 +188,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1027 passed.
+  Expected: 1028 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -523,7 +526,9 @@ Update this section in the commit of every step.
   [x] R5a: "show interfaces switchport" in READ_COMMANDS (not collected yet), ParseShowInterfacesSwitchport:
       ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
       are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
-  [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, in
+  [x] R5b (2026-12-13, as B1a): tests/samples/show_interfaces_switchport_iol_l2.txt, SW1's capture as is (no
+      MACs, IPs or serials in it). Et0/1 (to SW2) and Et0/3 are dynamic auto, operating as static access:
+      auto on both ends never forms a trunk, so the SW1-SW2 link is not a trunk now. [x] R5c (by me): collected in StaticScan, in
       INTERFACES_COMMANDS; run_rules creates the facts
       (not used yet). [ ] R5d: check_dtp.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
