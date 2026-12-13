@@ -223,9 +223,14 @@ Update this section in the commit of every step.
   [x] R4a (2026-12-13): Menu.choose_scan() -> Scan | None, the scan list and number question moved out of
       run_check_scan_menu (which now calls it). Prompt "Number of the scan (q to go back): " (no verb, decided by
       me). None = no scans (says so) or q; ValueError for a number not in the list.
-  [ ] R4b "R. Export report" in the scan menu
+  [x] R4b (2026-12-13): "R. Export report" in the scan menu, Menu.run_export_report_menu: choose_scan, "Text or
+      CSV? [T/c]", the folder (ask + expanduser, must exist: checked before the warning), "The report is NOT
+      encrypted ..." and "Write it to <folder>? [y/N]": only y exports. advisories_checked from index.json.
+  The report is done. Left for v1 (in this order, suggested): end-to-end run in the lab (SW1 and SW2: scan,
+  check, export both kinds; compare with the samples), optional lab checks of the "not verified" items, README
+  (what v1 does, install and run, security model, Future work), then merge feature/v1 into main and tag v1.0.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1107 passed.
+  Expected: 1118 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

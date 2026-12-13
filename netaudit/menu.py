@@ -185,6 +185,7 @@ class Menu:
             print("Scan")
             print("  1. Static scan")
             print("  C. Check Scan")
+            print("  R. Export report")
             print("  q. Back")
             choice = self.ask("Choose: ")
             choice = choice.lower()
@@ -192,10 +193,12 @@ class Menu:
                 self.run_scan_menu(StaticScan())
             elif choice == "c":
                 self.run_check_scan_menu()
+            elif choice == "r":
+                self.run_export_report_menu()
             elif choice == "q":
                 return
             else:
-                print("Please type 1, c or q.", file=sys.stderr)
+                print("Please type 1, c, r or q.", file=sys.stderr)
 
     def run_check_scan_menu(self) -> None:
         """Pick a scan with choose_scan, ask whether to check all its hosts or one, check it and print its findings.
@@ -227,6 +230,35 @@ class Menu:
         if not (ADVISORIES_FOLDER / "index.json").is_file():  # check() then skipped the vulnerability rule
             print("No advisory data yet: known vulnerabilities were not checked.")
         self.print_findings(scan)
+
+    def run_export_report_menu(self) -> None:
+        """Pick a scan, ask text or CSV and the folder, warn that the report isn't encrypted, and export it only
+        if the user answers y. Prints the file's path.
+
+        q while picking, or anything but y at the warning, exports nothing. Raises ValueError for an answer that
+        isn't t or c, a folder that doesn't exist or a number not in the list, FileExistsError if that report
+        file exists, and OSError if it can't be written (project_menu shows them)."""
+        scan = self.choose_scan()
+        if scan is None:  # no scans, or q
+            return
+        answer = input("Text or CSV? [T/c]: ").strip().lower()
+        if answer == "" or answer == "t":
+            kind = "txt"
+        elif answer == "c":
+            kind = "csv"
+        else:
+            raise ValueError(f"{answer!r} is not t or c")
+        folder = Path(self.ask("Folder to export to: ")).expanduser()
+        if not folder.is_dir():  # checked before the warning, so nobody confirms a folder that isn't there
+            raise ValueError(f"{folder} is not an existing folder")
+        print("The report is NOT encrypted: it lists this network's weaknesses in plain text.")
+        answer = input(f"Write it to {folder}? [y/N]: ").strip().lower()
+        if answer != "y":
+            print("Nothing exported.")
+            return
+        advisories_checked = (ADVISORIES_FOLDER / "index.json").is_file()  # check() skips the rule without it
+        path = self.project.export_report(scan, folder, kind, advisories_checked)
+        print(f"Report written to {path}")
 
     def choose_scan(self) -> Scan | None:
         """Show the project's scans (number, time, summary) and ask for the number of one. Returns that scan, or
