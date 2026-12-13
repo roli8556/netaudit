@@ -86,6 +86,28 @@ file after the project, the scan and the export time, and never overwrites one. 
 In the CSV, a cell that a spreadsheet would read as a formula (starting with `=`, `+`, `-` or `@`) gets a `'`
 in front, so text sent by a device can't run as a formula when the report is opened.
 
+If Excel puts everything in one column (it uses your regional list separator when you double-click a file), open
+it with **Data → From Text/CSV** and choose comma.
+
+## Example
+
+The project menu after opening a project: every device logged in.
+
+![Project menu](images/projectmenu.png)
+
+A static scan, then exporting its report:
+
+![Static scan](images/staticscan.png)
+![Export report](images/exportreport.png)
+
+The text report: a summary, then each host with its findings, worst first, and how to fix them.
+
+![Text report](images/reporttext.png)
+
+The CSV report in a spreadsheet, one row per finding:
+
+![CSV report](images/reportcsv.png)
+
 ## Running it
 
 Tested with Python 3.14. On Windows:

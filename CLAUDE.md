@@ -227,7 +227,10 @@ Update this section in the commit of every step.
       CSV? [T/c]", the folder (ask + expanduser, must exist: checked before the warning), "The report is NOT
       encrypted ..." and "Write it to <folder>? [y/N]": only y exports. advisories_checked from index.json.
   README updated for v1 (2026-12-13): rules table, Reports, Security, Limitations, Future work (replaces the
-  Roadmap). Example and screenshots: added by me after the lab run.
+  Roadmap). Example section with 5 screenshots in images/ (lab run 2026-12-13: 3 hosts, 55 findings, as the
+  samples predicted). Screenshots may show the virtual lab's private IPs and a local path (decided by me
+  2026-12-13): it's a lab on my laptop. Samples in tests/samples/ stay sanitized. The run showed two fixes, done:
+  bpdu-guard findings set where, known-vulnerability fixes don't start with an empty line.
   The report is done. Left for v1 (in this order, suggested): end-to-end run in the lab (SW1 and SW2: scan,
   check, export both kinds; compare with the samples), optional lab checks of the "not verified" items, README
   (what v1 does, install and run, security model, Future work), then merge feature/v1 into main and tag v1.0.
