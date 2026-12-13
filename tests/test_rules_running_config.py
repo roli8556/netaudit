@@ -61,6 +61,7 @@ def test_access_port_without_bpdu_guard_is_a_medium_finding() -> None:
     assert finding.severity is Severity.MEDIUM
     assert "Ethernet0/2" in finding.problem
     assert "interface Ethernet0/2\n spanning-tree bpduguard enable\n" in finding.fix
+    assert finding.where == "Ethernet0/2"
     assert finding.origin_command == "show running-config"
 
 

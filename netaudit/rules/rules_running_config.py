@@ -52,6 +52,7 @@ def check_bpdu_guard_enabled(host_ip: str, facts: ParseShowRunningConfig) -> lis
                                  f" spanning-tree bpduguard enable\n"
                                  f"end\n"
                                  f"copy running-config startup-config",
+                            where=interface_name,
                             origin_command="show running-config",
                         )
                     )
