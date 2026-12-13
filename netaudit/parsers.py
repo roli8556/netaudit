@@ -94,14 +94,22 @@ class ParseShowRunningConfig:
         """Read the sections from the raw output of 'show running-config'. Never raises.
 
         sections maps each top-level line to its indented lines, stripped, in order: [] if it has none,
-        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}."""
+        e.g. {"hostname Switch": [], "interface Ethernet0/0": ["switchport mode access"]}.
+        complete is True when the "end" line was seen, False when the output stopped before it (or isn't a
+        config at all, e.g. a refusal by command authorization)."""
         self.sections : dict[str, list[str]] = {}  # top-level line -> the indented lines under it
+        self.complete: bool = False  # True when the "end" line was seen: the device sent the whole config
         current_section : str | None = None  # the top-level line the next indented line belongs to
         for line in output.splitlines():
             if line.strip().startswith("!"):  # "!" lines are separators and comments, never config
                 continue
-            # Not config: empty lines, the header before the config, and the "end" line after it
-            if len(line.strip()) == 0 or line.startswith("end") or line.startswith("Building configuration") or line.startswith("Current configuration"):
+            # Exactly "end": the device's own last line. Not startswith("end"): that would also drop a
+            # top-level line that begins with "end"
+            if line.strip() == "end":
+                self.complete = True
+                continue
+            # Not config: empty lines and the header before the config
+            if len(line.strip()) == 0 or line.startswith("Building configuration") or line.startswith("Current configuration"):
                 continue
             elif line.startswith(" ") and current_section is not None:
                 self.sections[current_section].append(line.strip())  # add to the current section
@@ -594,3 +602,23 @@ class ParseShowVtpStatus:
         self.last_modified_at: str | None = modified.group(2) if modified else None
         self.mode: str | None = mode.group(1) if mode else None  # "Server", "Client", "Transparent", "Off"
         self.revision: int | None = int(revision.group(1)) if revision else None  # higher wins in a domain
+
+
+class ParseShowPrivilege:
+    """The facts from 'show privilege': the privilege level the SSH user has in this session (0-15).
+    Below 15, show running-config can leave lines out, so rules that look for a missing line can't
+    trust it.
+
+    At level 0 'show' isn't allowed, so the device prints "% Invalid input" instead (not verified on a
+    device): level is then None, the same as for any output without the line."""
+
+    def __init__(self, output: str) -> None:
+        """Read the level from the raw output of 'show privilege'. Never raises.
+        level is None when the line isn't printed, or when its number isn't 0-15."""
+        # "Current privilege level is 15"
+        match = re.search(r"^Current privilege level is (\d+)\s*$", output, re.MULTILINE)
+        self.level: int | None = None
+        if match:
+            level = int(match.group(1))
+            if 0 <= level <= 15:  # the same range Host checks for privilege_level
+                self.level = level

@@ -94,9 +94,148 @@ Update this section in the commit of every step.
 - Branch: `feature/v1` (Milestone v1.0, see Roadmap). `feature/ssh-connect` was merged to `main` 2026-12-10 when
   v1 started; what was left of Milestone 2 continues in v1. README.md is for GitHub visitors: update it when a
   feature lands.
-- v1 step 1 (next): the show privilege parser (ParseShowPrivilege), the same steps as the earlier parsers (0c).
+- [x] v1 step 1 (2026-12-10): ParseShowPrivilege.level (int 0-15, None = line not printed or out of range;
+  a refused command is None, not 0: the parser doesn't guess). Collected in DEVICE_INFO_COMMANDS after show
+  version, facts created in run_rules (no rule yet: the "running-config incomplete" guard comes later).
+  Sample made up from Cisco's documented format (decided by me: no lab capture needed for one line).
+  Not verified on a device: the "% Invalid input" refusal at level 0.
+- [x] v1 step 2 (2026-12-10): check_connectivity reads each host's hostname (show version) and privilege
+  level (show privilege) after the login, so Show hosts has them without a scan (decided by me). A new or
+  changed value is logged (HOST INFO, with the old value: logged before it is set) and set on the Host in the
+  loop, and hosts.enc is saved once after all hosts (decided by me). A failed save is NOT undone (decided by
+  me): the values were just read from the device, so the old ones would be stale. The first save in Project
+  without an undo, on purpose: device facts, not user changes. No valid value (none printed, refused,
+  invalid) keeps the stored one. Logged in but a command failed (CommandFailed): the host
+  is not OK, with a WARNING. Cost: two read-only commands per device on every load and add host.
+- [x] v1 step 3a (2026-12-10): ParseShowRunningConfig.complete, True when the exact "end" line was seen (decided
+  by me to add it now). A timeout never cuts the output (Netmiko raises, CommandFailed), so it catches output
+  that isn't a whole config: a refusal by AAA command authorization, Netmiko stopping at a prompt-like line,
+  anything unforeseen. Line 104's startswith("end") replaced by the exact match (it also dropped top-level
+  lines beginning with "end").
+- [x] v1 step 3b: the running-config guard (decided by me): check_running_config_complete(host_ip, facts,
+  privilege_level) gives one INFO finding when the level isn't 15 (or unknown) or complete is False, and
+  run_running_config_rules runs it first and every running-config rule only if it found nothing. run_rules
+  reads the scan's own show privilege (not Host.privilege_level) and calls the runner. Old scans without show
+  privilege get the INFO finding (accepted). [x] Both functions written and tested (2026-12-10).
+  [x] Wired into run_rules (2026-12-10): the show privilege block moved above the running-config block.
+  A new running-config rule goes in run_running_config_rules, below the guard, never in run_rules.
+  Exception (decided by me 2026-12-13): a rule that reads the running-config AND another command is called
+  in run_rules, right below the runner, behind `if check_running_config_complete(...) == []` (the guard
+  runs twice, its finding is added once), so the runner never takes other commands' facts.
+- v1 rules (decided by me 2026-12-10), one step each, in this order. Running-config rules in
+  rules_running_config.py, below the guard in run_running_config_rules:
+  [x] A1 bpdu-guard fix (R4b, 2026-12-10): protected = own "spanning-tree bpduguard enable", or the global
+      "portfast [edge] bpduguard default" on a port with PortFast (own "portfast [edge]" or global "portfast
+      [edge] default"). The port's "bpduguard disable" / "portfast disable" turn the global off (not verified).
+  [x] A2 weak-password-storage (2026-12-10): one function, two passes (decided by me: no helper): find every
+      stored password (enable password/secret, username, password under line ...) with its fix, then judge
+      its type with WEAK_PASSWORD_TYPES: 0, 7, 4 and nopassword HIGH, 5 LOW, 8/9 fine. Usernames shown in
+      findings (decided by me), the password or hash never (tested). Not verified: whether IOS refuses a
+      secret for a user that has a password (the fix warns).
+  [x] A3 vty-telnet (2026-12-10): each "line vty ..." section on its own: transport input with telnet or all
+      HIGH, ssh or none nothing, no transport input line INFO (decided by me: the default differs by version).
+  [x] A4 vty-access-class (2026-12-10): each "line vty ..." without "access-class <acl> in" MEDIUM, or with one
+      naming an ACL not defined (numbered "access-list N ..." or "ip access-list standard|extended NAME"),
+      also MEDIUM (decided by me; that IOS then permits everyone is not verified). transport input none: left
+      out. out and ipv6 access-class don't count. The defined ACLs are collected first, in a set, then each vty
+      section is checked against it (decided by me).
+  [x] A5 http-server (2026-12-13): "ip http server" HIGH, "ip http secure-server" MEDIUM, each checked on its
+      own (HTTP_SERVERS). A printed "no ..." line: nothing. Neither line: INFO (decided by me after a search:
+      the default differs, Cisco's docs say on for Catalyst 9000/9200, off in others). Not verified on a
+      device: that IOS prints "no ip http server" when it's off on a platform where it's on by default.
+      The authoritative source is show ip http server status (not collected: future work). Naming the
+      web server advisories that list the device's version in the finding: dropped for now (decided by me).
+      Tests whose config tests another rule add both "no" lines (HTTP_OFF), so they find only their rule.
+  [x] get_defined_acls(facts) -> set (2026-12-13, decided by me): A4's ACL collection moved into a helper,
+      so A6 checks a community's ACL the same way. Not a rule: returns a set, never called by the runner.
+  [x] A6 snmp-community (2026-12-13, decided by me): one finding per "snmp-server community" line,
+      the worst of: RW HIGH, guessable string (GUESSABLE_COMMUNITIES) HIGH, RO without a defined IPv4 ACL
+      MEDIUM, RO with one LOW (still clear text: SNMPv3). No access word = RO. "view X" and "ipv6 X" skipped.
+      Named by number ("snmp-server community #2"), never the string. Trap lines (snmp-server host): left
+      out. Not verified: whether newer IOS XE prints the community encrypted or hidden.
+      GUESSABLE_COMMUNITIES extended by me (defaults, common passwords, number runs). A string not in it gets
+      "netaudit only compares the string with a list of common ones" in the problem: not judged strong.
+      Known limit: an ACL named "view" or "ipv6" would be misread (IOS probably refuses those names).
+  [x] A7 cdp-on-access-ports (2026-12-13): check_cdp_on_access_ports(host_ip, facts, cdp_facts), the first rule
+      on two commands (called from run_rules, see the exception above). An access port ("switchport mode
+      access") without "no cdp enable" is one MEDIUM finding per port (decided by me), none if "no cdp run".
+      A port where the same scan's CDP sees a Router, Switch or Phone (CDP_NEEDED_CAPABILITIES) is left out
+      (decided by me: an access switch or router on an access port uses CDP, a phone needs it). No CDP output
+      (None): reported, "unknown" in the text. CDP can be faked to hide a port (accepted). LLDP: left out of v1.
+      In the lab both access ports have a network neighbor, so no finding. The CDP block in run_rules moved
+      above the running-config block.
+  [x] A8 exec-timeout (2026-12-13): each "line con/aux/vty" section, one LOW finding each (all LOW, decided by
+      me): no exec-timeout line (IOS's default 10 minutes is too long, decided by me), more than
+      MAX_EXEC_TIMEOUT_SECONDS (300, decided by me), or never ("exec-timeout 0 0", "no exec-timeout"). Skipped:
+      "no exec", and a vty with "transport input none" (on the console it only controls reverse telnet, so the
+      console is still checked: not verified on a device). Console included (decided by me). session-timeout
+      and absolute-timeout: left out. Not verified: whether IOS prints "no exec-timeout" or "exec-timeout 0 0".
+  [x] check_lines (idea by me, 2026-12-13): loops over the "line ..." sections once and, with an if per kind of
+      line, calls the checks that apply: vty -> check_vty_telnet, check_vty_access_class, check_exec_timeout;
+      con/aux -> check_exec_timeout. Each check takes (host_ip, section, lines) and returns list[Finding];
+      check_vty_access_class also gets get_defined_acls's set (made once). The runner calls check_lines.
+      Findings now come section by section. Weak passwords stay their own rule (enable and username too).
+      A new check on line sections goes in check_lines, not in the runner.
+  show interfaces switchport (new rules_interfaces_switchport.py):
+  [x] B1 dtp (2026-12-13, decided by me): Administrative Mode dynamic auto/desirable MEDIUM, trunk with
+      Negotiation of Trunking On LOW, else nothing; Switchport Disabled skipped. Fix by Operational Mode (trunk:
+      mode trunk + nonegotiate, else mode access). Short port names as printed. B1a sample [x], B1b rule [x]:
+      check_dtp in rules_interfaces_switchport.py, called in run_rules' switchport block (not behind the
+      running-config guard: a show command isn't cut down by privilege). SW1: Et0/1 and Et0/3 MEDIUM.
+  [x] B2 native-vlan-1 (2026-12-13, MEDIUM, decided by me): check_native_vlan, only ports with Administrative
+      Mode "trunk" (decided by me: configured, even if down; a dynamic port that negotiated a trunk only gets
+      B1's finding). Native VLAN 1 untagged = one finding per port; "Administrative Native VLAN tagging:
+      enabled" = none (decided by me). SW1 has no configured trunk now, so no finding.
+  [x] B3 access-vlan-1 (2026-12-13, MEDIUM, decided by me): check_access_vlan, every port in VLAN 1 (decided by
+      me): Administrative Mode "static access" (also down or shut down: not visible in this command), or
+      dynamic and not trunking now. Trunks, private VLAN and routed ports are left out (their Access Mode VLAN
+      isn't used). SW1: Et0/1 and Et0/3 (dynamic auto, working as access in VLAN 1).
+  show interfaces (new rules_show_interfaces.py):
+  [x] C1 unused-port-not-shutdown (2026-12-13, MEDIUM; renamed from unused-port-up by me: the port is down, not
+      up): check_unused_port_not_shutdown, one finding per interface with port_state "notconnect". err-disabled:
+      no finding (decided by me: a different problem). One command only (decided by me): a trunk or uplink that
+      is down looks the same, so the fix says to check that first. SW1: all connected, no finding.
+      Future work ideas: a rule on err-disabled ports; skipping configured trunks with the switchport facts.
+  Left out of v1: vtp-server-client, port-security, ssh-version.
+  Findings never quote a password, hash or SNMP community.
+  Every new rule is wired so run_rules runs it, in the same step (decided by me 2026-12-10): a running-config
+  rule in run_running_config_rules, any other in its command's block in run_rules. Tested through
+  run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
+- v1 after the rules: the report (decided by me 2026-12-13): text or CSV, picked in the menu; never encrypted, so
+  exporting is always asked for explicitly; the user types a folder, netaudit picks the file name; a SECURITY log
+  entry for each export. Text: header (project, scan, export time), summary (hosts checked with names, not
+  reached with reason, findings count, "known vulnerabilities not checked" when so), then each host (by address)
+  with its findings worst first. print_findings stays as it is (decided by me).
+  [x] R1 (2026-12-13): netaudit/report.py, report_text(scan, project_name, hostnames, exported_at,
+      advisories_checked) -> str, host_name, and its own copy of make_printable (decided by me: report.py doesn't
+      import the menu). Only builds text, never checks, writes or prints.
+  [x] R2 (2026-12-13): report_csv(scan, hostnames) -> str (CSV_COLUMNS, \r\n line ends: write with newline=""),
+      one row per finding in report order, then a "not-reached" row per unreached host (decided by me).
+      safe_cell: a cell starting with = + - @ tab or \r gets a ' in front (FORMULA_START, OWASP). Unknown
+      hostname = empty cell (inline, no helper: decided by me). reached_hosts and host_findings shared by both
+      formats; report_text says "1 finding".
+  [x] R3 (2026-12-13): Project.export_report(scan, folder, kind, advisories_checked) -> Path: checks the scan (all
+      hosts), hostnames from self.hosts, writes <project folder>_<scan time>_report_exported-<export time>.<kind>
+      (export time in the name: decided by me) with "x" and newline="", txt utf-8, csv utf-8-sig (BOM for
+      Excel). Logs "Exported an unencrypted ... report to <path>", PROJECT, SECURITY (decided by me). The project
+      folder's name, not config.name (any text, may hold / or :). advisories_checked from the menu (decided by
+      me). Tests fix datetime.now() with FixedDatetime (a datetime subclass) through monkeypatch.
+  [x] R4a (2026-12-13): Menu.choose_scan() -> Scan | None, the scan list and number question moved out of
+      run_check_scan_menu (which now calls it). Prompt "Number of the scan (q to go back): " (no verb, decided by
+      me). None = no scans (says so) or q; ValueError for a number not in the list.
+  [x] R4b (2026-12-13): "R. Export report" in the scan menu, Menu.run_export_report_menu: choose_scan, "Text or
+      CSV? [T/c]", the folder (ask + expanduser, must exist: checked before the warning), "The report is NOT
+      encrypted ..." and "Write it to <folder>? [y/N]": only y exports. advisories_checked from index.json.
+  README updated for v1 (2026-12-13): rules table, Reports, Security, Limitations, Future work (replaces the
+  Roadmap). Example section with 5 screenshots in images/ (lab run 2026-12-13: 3 hosts, 55 findings, as the
+  samples predicted). Screenshots may show the virtual lab's private IPs and a local path (decided by me
+  2026-12-13): it's a lab on my laptop. Samples in tests/samples/ stay sanitized. The run showed two fixes, done:
+  bpdu-guard findings set where, known-vulnerability fixes don't start with an empty line.
+  The report is done. Left for v1 (in this order, suggested): end-to-end run in the lab (SW1 and SW2: scan,
+  check, export both kinds; compare with the samples), optional lab checks of the "not verified" items, README
+  (what v1 does, install and run, security model, Future work), then merge feature/v1 into main and tag v1.0.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 890 passed.
+  Expected: 1118 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -222,7 +361,7 @@ Update this section in the commit of every step.
   3. V7 done (V7c/V7d dropped). F6 software age, F7 password recovery and F8 reload reason rules done.
      Next: show running-config (R below). R1, R2, R3 and R4a done. Then R5 (DTP, from show interfaces
      switchport): R5a done, needs a real sample from SW1. Still open:
-     R4b the global portfast bpduguard default.
+     R4b the global portfast bpduguard default: done as v1 A1.
   4. F5b changed (decided by me 2026-12-04): scanning and checking stay separate. [x] F5b1: base Scan has
      findings, check() (finds nothing) and findings_summary(). [x] F5b2: Project.check_scan(scan) for any Scan
      (check + CHECK log line). [x] F5b3/4: errors and collect() on base Scan, Project.run_scan(scan) for any
@@ -434,9 +573,11 @@ Update this section in the commit of every step.
   [x] R5a: "show interfaces switchport" in READ_COMMANDS (not collected yet), ParseShowInterfacesSwitchport:
       ports = port name -> field -> value as printed (str.partition(": "), no regex). Lines without ": "
       are skipped (a wrapped VLAN list keeps its first line). Tests use hand-written IOS-form output.
-  [ ] R5b: a sanitized real sample from SW1, tested. [x] R5c (by me): collected in StaticScan, in
+  [x] R5b (2026-12-13, as B1a): tests/samples/show_interfaces_switchport_iol_l2.txt, SW1's capture as is (no
+      MACs, IPs or serials in it). Et0/1 (to SW2) and Et0/3 are dynamic auto, operating as static access:
+      auto on both ends never forms a trunk, so the SW1-SW2 link is not a trunk now. [x] R5c (by me): collected in StaticScan, in
       INTERFACES_COMMANDS; run_rules creates the facts
-      (not used yet). [ ] R5d: check_dtp.
+      (not used yet). [x] R5d: check_dtp, done as v1 B1.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -450,7 +591,8 @@ Update this section in the commit of every step.
   [x] S8b3: show hosts gets a Connected column: OK, the reason, or not checked.
   [x] S8c1: `Project.run_static_scan(hosts)`, one try with two excepts (ConnectFailed, CommandFailed).
   [x] S8c2: Menu "Static scan" over the hosts that were OK, prints the summary.
-- [ ] Later: hostname from the prompt, privilege level from `show privilege` (needs lab output first)
+- [x] Hostname and privilege level read by check_connectivity (v1 step 2), from show version and show privilege,
+  not from the prompt.
 
 ### Milestone 1, encrypted projects (done)
 Goal: start netaudit, create or load an encrypted project from a menu, add and show hosts.
@@ -504,8 +646,11 @@ Order: A, C, D (structure), then B (encryption), then E.
   (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
-  `rules_show_version.py` (the rules on show version), `rules_running_config.py` (the rules on the
-  running-config), `run_rules.py` (run_rules: parses the outputs and runs
+  `rules_show_version.py` (the rules on show version), `rules_interfaces_switchport.py` (the rules on
+  show interfaces switchport), `rules_show_interfaces.py` (the rules on show interfaces),
+  `rules_running_config.py` (the rules on the
+  running-config, plus the guard check_running_config_complete and run_running_config_rules, which runs
+  them only on a complete config), `run_rules.py` (run_rules: parses the outputs and runs
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].
 - `netaudit/parsers.py`: ParseShowVersion, the facts from show version, read in its `__init__` from the raw output.
   ParseShowRunningConfig, the running-config as sections (top-level line -> indented lines).
@@ -515,7 +660,10 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowVlan, one Vlan (a dataclass) per VLAN (name, status, ports, MTU, Remote SPAN, private VLAN).
   ParseShowSpanningTree, one StpVlan (root, this bridge, timers) per VLAN with an StpPort per port.
   ParseShowVtpStatus, the VTP mode, version, domain and revision.
+  ParseShowPrivilege, the SSH user's privilege level in the session.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
+- `netaudit/report.py`: report_text and report_csv, a checked scan's findings as a plain-text or CSV report
+  (never encrypted), safe_cell (the formula guard).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
 
@@ -642,9 +790,6 @@ Order: A, C, D (structure), then B (encryption), then E.
 ### Not decided yet
 - A network-wide view of every host's CdpLinks, to see how the devices are linked to each other and to
   check both ends of a link (Milestone 8). To be built in the future, when the first link check needs it.
-- A `complete` flag on ParseShowRunningConfig (True if the "end" line is there), so a rule that reports a
-  missing line can tell "not configured" from cut-off output. Not added in R4a: a cut-off config can only
-  cause a false positive, and a miss is worse. Add it when a rule needs to report "passed".
 - Whether one damaged scan should stop the whole project from loading, as it does now.
 - Whether device names may show in file names under `configs/` once files are encrypted (Milestone 3).
 - Deleting projects: in the project.py docstring, not planned yet.

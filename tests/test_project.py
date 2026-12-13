@@ -912,6 +912,8 @@ class FakeDevices:
     failing: set[str] = set()  # IPs whose login fails
     keys: dict[str, str] = {}  # IP -> the key text that device sends
     failing_commands: set[str] = set()  # IPs where every command times out
+    hostnames: dict[str, str] = {}  # IP -> the name that device prints in show version
+    privilege_levels: dict[str, int] = {}  # IP -> the level that device prints in show privilege
 
     def __init__(self, host_key_policy: Any, **netmiko_args: Any) -> None:
         """Offer the device's key to the policy, then fail or succeed."""
@@ -925,9 +927,14 @@ class FakeDevices:
         self.ip = ip
 
     def send_command(self, command: str) -> str:
-        """Answer with made-up output, or time out on a device in failing_commands."""
+        """Answer with made-up output, or time out on a device in failing_commands.
+        show version and show privilege print the device's name and level if it has one in the tables."""
         if self.ip in self.failing_commands:
             raise ReadTimeout("Pattern not detected")
+        if command == "show version" and self.ip in self.hostnames:
+            return f"{self.hostnames[self.ip]} uptime is 1 minute\n"
+        if command == "show privilege" and self.ip in self.privilege_levels:
+            return f"Current privilege level is {self.privilege_levels[self.ip]}\n"
         return f"output of {command} on {self.ip}"
 
     def disconnect(self) -> None:
@@ -940,6 +947,8 @@ def fake_devices(monkeypatch: pytest.MonkeyPatch) -> type[FakeDevices]:
     monkeypatch.setattr(FakeDevices, "failing", set())
     monkeypatch.setattr(FakeDevices, "keys", {})
     monkeypatch.setattr(FakeDevices, "failing_commands", set())
+    monkeypatch.setattr(FakeDevices, "hostnames", {})
+    monkeypatch.setattr(FakeDevices, "privilege_levels", {})
     monkeypatch.setattr(connection_module, "NetauditSSH", FakeDevices)
     return FakeDevices
 
@@ -1002,6 +1011,120 @@ def test_check_connectivity_starts_fresh(created: Project, host: Host, fake_devi
     created.connectivity = {"192.0.2.99": None}
     created.check_connectivity(None)
     assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_check_connectivity_stores_the_hostname_and_level(created: Project, host: Host, fake_devices: Any) -> None:
+    """Name and level are on the host, in hosts.enc, and logged as new."""
+    created.add_host(host)
+    fake_devices.hostnames = {"192.0.2.11": "SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+    created.check_connectivity(None)
+    assert host.hostname == "SW1"
+    assert host.privilege_level == 15
+    loaded = Project.load(created.path, PROJECT_PASSWORD).hosts[0]
+    assert (loaded.hostname, loaded.privilege_level) == ("SW1", 15)
+    messages = [entry.message for entry in created.log.entries[-2:]]
+    assert messages == [
+        "Hostname of 192.0.2.11 is SW1 (was not read yet)",
+        "Privilege level of 192.0.2.11 is 15 (was not read yet)",
+    ]
+
+
+def test_check_connectivity_saves_the_hosts_once(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hosts with a new name and level each: one save."""
+    created.add_host(host)
+    created.add_host(Host("192.0.2.12", "auditor", "fake-login"))
+    fake_devices.hostnames = {"192.0.2.11": "SW1", "192.0.2.12": "SW2"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15, "192.0.2.12": 1}
+    saves = []
+    monkeypatch.setattr(created, "save_hosts", lambda: saves.append(1))
+    created.check_connectivity(None)
+    assert len(saves) == 1
+
+
+def test_check_connectivity_same_values_save_and_log_nothing(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name and level the host already has: no save, no log line."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+    saves = []
+    monkeypatch.setattr(created, "save_hosts", lambda: saves.append(1))
+    entries_before = len(created.log.entries)
+    created.check_connectivity(None)
+    assert saves == []
+    assert len(created.log.entries) == entries_before
+
+
+def test_check_connectivity_logs_a_change(created: Project, host: Host, fake_devices: Any) -> None:
+    """A device renamed, and its user's level lowered, since the last check: new values, old ones in the log."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "CORE-SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 1}
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("CORE-SW1", 1)
+    messages = [entry.message for entry in created.log.entries[-2:]]
+    assert messages == [
+        "Hostname of 192.0.2.11 is CORE-SW1 (was SW1)",
+        "Privilege level of 192.0.2.11 is 1 (was 15)",
+    ]
+
+
+def test_check_connectivity_keeps_the_values_without_valid_ones(
+    created: Project, host: Host, fake_devices: Any
+) -> None:
+    """A name starting with a digit and a level of 16 aren't valid: the stored values stay."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    fake_devices.hostnames = {"192.0.2.11": "1SW"}
+    fake_devices.privilege_levels = {"192.0.2.11": 16}
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("SW1", 15)
+    assert created.connectivity == {"192.0.2.11": None}
+
+
+def test_check_connectivity_without_output_keeps_the_values(created: Project, host: Host, fake_devices: Any) -> None:
+    """Output without the lines (e.g. show privilege refused at level 0): unknown, so the stored values stay."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    host.privilege_level = 15
+    created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("SW1", 15)
+
+
+def test_check_connectivity_failed_command_is_not_ok(created: Project, host: Host, fake_devices: Any) -> None:
+    """Logged in, but show version timed out: the host isn't OK, with the reason and a WARNING."""
+    created.add_host(host)
+    fake_devices.failing_commands = {"192.0.2.11"}
+    created.check_connectivity(None)
+    assert created.connectivity["192.0.2.11"] is not None
+    assert created.log.entries[-1].level == LogLevel.WARNING
+
+
+def test_check_connectivity_failed_save_keeps_the_new_values(
+    created: Project, host: Host, fake_devices: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hosts.enc can't be written: the error goes up, and the values just read stay in memory."""
+    created.add_host(host)
+    host.hostname = "SW1"
+    fake_devices.hostnames = {"192.0.2.11": "CORE-SW1"}
+    fake_devices.privilege_levels = {"192.0.2.11": 15}
+
+    def failing_save() -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(created, "save_hosts", failing_save)
+    with pytest.raises(PermissionError):
+        created.check_connectivity(None)
+    assert (host.hostname, host.privilege_level) == ("CORE-SW1", 15)
 
 
 def test_remove_host_takes_it_out_of_connectivity(created: Project, host: Host) -> None:
@@ -1110,3 +1233,104 @@ def test_run_scan_scans_only_the_hosts_that_connected(created: Project, host: Ho
     created.run_scan(scan)
     assert list(scan.outputs) == ["192.0.2.11"]
     assert scan.errors == {}
+
+
+SCANNED = datetime(2026, 12, 13, 14, 2, 11)
+EXPORTED = datetime(2026, 12, 13, 15, 30, 0)
+
+
+class FixedDatetime(datetime):
+    """datetime whose now() is always EXPORTED, so an exported file's name is known in advance."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        """EXPORTED instead of the clock."""
+        return EXPORTED
+
+
+@pytest.fixture
+def export_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """An empty folder to export to, with datetime.now() in project.py fixed at EXPORTED."""
+    monkeypatch.setattr(project_module, "datetime", FixedDatetime)
+    folder = tmp_path / "out"
+    folder.mkdir()
+    return folder
+
+
+@pytest.mark.parametrize("kind", ["txt", "csv"])
+def test_export_report_writes_a_new_file_and_logs_it(
+    created: Project, no_advisory_data: None, export_folder: Path, kind: str
+) -> None:
+    """The file is in the chosen folder, named after the project folder, the scan and the export, and logged as
+    SECURITY."""
+    scan = StaticScan(performed_at=SCANNED, outputs={"192.0.2.11": {}})
+    path = created.export_report(scan, export_folder, kind, False)
+    assert path == export_folder / f"bank_2026-12-13_14-02-11_report_exported-2026-12-13_15-30-00.{kind}"
+    assert path.is_file()
+    last = created.log.entries[-1]
+    assert (last.level, last.category) == (LogLevel.SECURITY, LogCategory.PROJECT)
+    assert last.message == f"Exported an unencrypted {kind} report to {path}"
+
+
+def test_exported_text_report_holds_the_findings_and_hostnames(
+    created: Project, host: Host, no_advisory_data: None, export_folder: Path
+) -> None:
+    """The scan is checked before writing: the report has its finding, the project's hostname and export time."""
+    host.hostname = "SW1"
+    created.add_host(host)
+    outputs = {"192.0.2.11": {"show version": "Configuration register is 0x2142"}}
+    scan = StaticScan(performed_at=SCANNED, outputs=outputs)
+    text = created.export_report(scan, export_folder, "txt", False).read_text(encoding="utf-8")
+    assert "Project:  bank\n" in text
+    assert "Exported: 2026-12-13 15:30:00\n" in text
+    assert "192.0.2.11 SW1  (1 finding)\n" in text
+    assert "  [HIGH] config-register\n" in text
+    assert "Known vulnerabilities: not checked" in text
+
+
+def test_exported_csv_keeps_its_line_endings_and_has_a_bom(
+    created: Project, no_advisory_data: None, export_folder: Path
+) -> None:
+    """Read as bytes: it starts with the UTF-8 BOM, and rows end in \\r\\n, not \\r\\r\\n."""
+    outputs = {"192.0.2.11": {"show version": "Configuration register is 0x2142"}}
+    scan = StaticScan(performed_at=SCANNED, outputs=outputs)
+    data = created.export_report(scan, export_folder, "csv", True).read_bytes()
+    assert data.startswith(b"\xef\xbb\xbfhost_ip,hostname,")
+    assert data.count(b"\r\n") == 2  # the header row and the finding row
+    assert b"\r\r\n" not in data
+
+
+def test_export_report_never_overwrites(created: Project, no_advisory_data: None, export_folder: Path) -> None:
+    """The same scan exported twice in the same second: FileExistsError, the first file unchanged, one export
+    logged."""
+    scan = StaticScan(performed_at=SCANNED, outputs={"192.0.2.11": {}})
+    path = created.export_report(scan, export_folder, "txt", True)
+    first = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        created.export_report(scan, export_folder, "txt", True)
+    assert path.read_bytes() == first
+    exports = [entry for entry in created.log.entries if entry.message.startswith("Exported")]
+    assert len(exports) == 1
+
+
+@pytest.mark.parametrize("kind", ["pdf", "TXT", ""])
+def test_export_report_refuses_another_kind(
+    created: Project, no_advisory_data: None, export_folder: Path, kind: str
+) -> None:
+    """Only txt and csv: a ValueError, nothing checked, written or logged."""
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError, match="A report is txt or csv"):
+        created.export_report(StaticScan(outputs={"192.0.2.11": {}}), export_folder, kind, True)
+    assert list(export_folder.iterdir()) == []
+    assert len(created.log.entries) == entries_before
+
+
+def test_export_report_refuses_a_folder_that_does_not_exist(
+    created: Project, no_advisory_data: None, tmp_path: Path
+) -> None:
+    """A ValueError, nothing written or logged."""
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError, match="is not a folder"):
+        created.export_report(StaticScan(outputs={"192.0.2.11": {}}), tmp_path / "missing", "txt", True)
+    assert not (tmp_path / "missing").exists()
+    assert len(created.log.entries) == entries_before

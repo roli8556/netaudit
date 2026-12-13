@@ -1327,7 +1327,7 @@ def test_scan_menu_refuses_other_choices(
     """Only the listed choices work."""
     fake_input(monkeypatch, ["2", "q"])
     two_hosts.scan_menu()
-    assert "Please type 1, c or q." in capsys.readouterr().err
+    assert "Please type 1, c, r or q." in capsys.readouterr().err
 
 
 def test_scan_menu_c_opens_check_scan(
@@ -1339,6 +1339,15 @@ def test_scan_menu_c_opens_check_scan(
     fake_input(monkeypatch, ["c", "C", "q"])
     two_hosts.scan_menu()
     assert calls == ["check", "check"]
+
+
+def test_scan_menu_r_opens_the_export_menu(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """r (or R) opens the export report menu, then the scan menu comes back."""
+    calls: list[str] = []
+    monkeypatch.setattr(Menu, "run_export_report_menu", lambda menu: calls.append("export"))
+    fake_input(monkeypatch, ["r", "R", "q"])
+    two_hosts.scan_menu()
+    assert calls == ["export", "export"]
 
 
 def two_saved_scans(menu: Menu) -> StaticScan:
@@ -1477,6 +1486,45 @@ def test_check_scan_menu_without_scans_asks_nothing(
     fake_input(monkeypatch, [])  # input() would raise StopIteration
     two_hosts.run_check_scan_menu()
     assert "No scans stored on disk." in capsys.readouterr().out
+
+
+def test_choose_scan_returns_the_scan_with_that_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """The scans are listed with number, time and summary, and the number picks that scan."""
+    second = two_saved_scans(two_hosts)
+    fake_input(monkeypatch, ["2"])
+    assert two_hosts.choose_scan() is second
+    assert "  2. 2026-01-02 11:30:00: StaticScan: 1 hosts" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["q", "Q"])
+def test_choose_scan_q_returns_none(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str) -> None:
+    """q (either case) goes back: no scan."""
+    two_saved_scans(two_hosts)
+    fake_input(monkeypatch, [answer])
+    assert two_hosts.choose_scan() is None
+
+
+def test_choose_scan_without_scans_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu
+) -> None:
+    """No scans: it says so and returns None without asking for a number."""
+    two_hosts.project.scans = []
+    fake_input(monkeypatch, [])  # input() would raise StopIteration
+    assert two_hosts.choose_scan() is None
+    assert "No scans stored on disk." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["0", "3", "x", "²"])
+def test_choose_scan_refuses_a_number_not_in_the_list(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, answer: str
+) -> None:
+    """0 would be index -1 (the last scan), 3 is past the end, and non-numbers: all a ValueError."""
+    two_saved_scans(two_hosts)
+    fake_input(monkeypatch, [answer])
+    with pytest.raises(ValueError, match="is not a scan number from 1 to 2"):
+        two_hosts.choose_scan()
 
 
 def test_project_menu_opens_the_scan_menu(
@@ -1646,3 +1694,91 @@ def test_run_carries_on_when_the_advisory_check_fails(
     assert "Loading/Downloading advisory data failed: timed out" in captured.err
     assert "1. Create project" in captured.out
     assert captured.out.endswith("Bye\n")
+
+
+@pytest.mark.parametrize("answer, kind", [("", "txt"), ("t", "txt"), ("c", "csv")])
+def test_export_menu_exports_the_picked_scan_after_y(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    tmp_path: Path,
+    answer: str,
+    kind: str,
+) -> None:
+    """Scan 2, the kind, an existing folder and y: the warning is shown, one file of that kind is written
+    from scan 2, and its path is printed."""
+    two_saved_scans(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path / "advisories")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    fake_input(monkeypatch, ["2", answer, str(folder), "y"])
+    two_hosts.run_export_report_menu()
+    files = list(folder.iterdir())
+    assert len(files) == 1
+    assert files[0].suffix == f".{kind}"
+    assert "_2026-01-02_11-30-00_report_exported-" in files[0].name  # scan 2's time
+    out = capsys.readouterr().out
+    assert "The report is NOT encrypted" in out
+    assert f"Report written to {files[0]}" in out
+
+
+def test_export_menu_says_when_advisories_were_not_checked(
+    monkeypatch: pytest.MonkeyPatch, two_hosts: Menu, tmp_path: Path
+) -> None:
+    """Without index.json, the text report says known vulnerabilities were not checked."""
+    two_saved_scans(two_hosts)
+    use_advisory_folder(monkeypatch, tmp_path / "advisories")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    fake_input(monkeypatch, ["2", "t", str(folder), "y"])
+    two_hosts.run_export_report_menu()
+    text = list(folder.iterdir())[0].read_text(encoding="utf-8")
+    assert "Known vulnerabilities: not checked" in text
+
+
+@pytest.mark.parametrize("answer", ["", "n", "yes"])
+def test_export_menu_exports_nothing_without_y(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    two_hosts: Menu,
+    tmp_path: Path,
+    answer: str,
+) -> None:
+    """Enter, n or anything but y at the warning: nothing written, nothing logged."""
+    two_saved_scans(two_hosts)
+    folder = tmp_path / "out"
+    folder.mkdir()
+    entries_before = len(two_hosts.project.log.entries)
+    fake_input(monkeypatch, ["2", "t", str(folder), answer])
+    two_hosts.run_export_report_menu()
+    assert "Nothing exported." in capsys.readouterr().out
+    assert list(folder.iterdir()) == []
+    assert len(two_hosts.project.log.entries) == entries_before
+
+
+def test_export_menu_refuses_a_folder_that_does_not_exist(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], two_hosts: Menu, tmp_path: Path
+) -> None:
+    """A ValueError before the warning: no confirmation is asked and export_report isn't called."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "export_report", lambda *args: pytest.fail("must not export"))
+    fake_input(monkeypatch, ["2", "t", str(tmp_path / "missing")])  # a "y" would be StopIteration
+    with pytest.raises(ValueError, match="is not an existing folder"):
+        two_hosts.run_export_report_menu()
+    assert "NOT encrypted" not in capsys.readouterr().out
+
+
+def test_export_menu_refuses_another_kind(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """x for the kind: a ValueError, no folder asked."""
+    two_saved_scans(two_hosts)
+    fake_input(monkeypatch, ["2", "x"])  # a folder would be StopIteration
+    with pytest.raises(ValueError, match="'x' is not t or c"):
+        two_hosts.run_export_report_menu()
+
+
+def test_export_menu_q_exports_nothing(monkeypatch: pytest.MonkeyPatch, two_hosts: Menu) -> None:
+    """q at the scan list: nothing else is asked, nothing exported."""
+    two_saved_scans(two_hosts)
+    monkeypatch.setattr(Project, "export_report", lambda *args: pytest.fail("must not export"))
+    fake_input(monkeypatch, ["q"])
+    two_hosts.run_export_report_menu()

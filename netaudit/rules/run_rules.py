@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowPrivilege,
     ParseShowVtpStatus,
 )
 from netaudit.rules.rules_show_version import (
@@ -22,8 +23,12 @@ from netaudit.rules.rules_show_version import (
     check_software_age,
     check_uptime,
 )
+from netaudit.rules.rules_interfaces_switchport import check_access_vlan, check_dtp, check_native_vlan
+from netaudit.rules.rules_show_interfaces import check_unused_port_not_shutdown
 from netaudit.rules.rules_running_config import (
-    check_bpdu_guard_enabled
+    check_cdp_on_access_ports,
+    check_running_config_complete,
+    run_running_config_rules,
 )
 
 def run_rules(
@@ -48,18 +53,33 @@ def run_rules(
         findings.extend(check_reload_reason(host_ip, show_version_facts))
         if advisories is not None:
             findings.extend(check_known_vulnerabilities(host_ip, show_version_facts, advisories))
-    if "show running-config" in outputs:
-        running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
-        findings.extend(check_bpdu_guard_enabled(host_ip, running_config_facts))
-    if "show interfaces switchport" in outputs:
-        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
-        # No rules on it yet: check_dtp (R5d) comes here.
-    if "show interfaces" in outputs:
-        show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
-        # No rules on it yet.
+    # Before the running-config: its guard needs the level. The scan's own show privilege, not
+    # Host.privilege_level, so an old scan is judged by what it collected then.
+    privilege_level = None  # unknown until show privilege says otherwise
+    if "show privilege" in outputs:
+        privilege_level = ParseShowPrivilege(outputs["show privilege"]).level
+    # Before the running-config too: the CDP rule needs to know what is connected to each port
+    show_cdp_neighbors_detail_facts = None  # unknown until show cdp neighbors detail says otherwise
     if "show cdp neighbors detail" in outputs:
         show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
-        # No rules on it yet.
+    if "show running-config" in outputs:
+        running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
+        # The guard first, then every running-config rule only if the config is complete
+        findings.extend(run_running_config_rules(host_ip, running_config_facts, privilege_level))
+        # Rules that read the running-config AND another command: here, where every command's facts are, and
+        # behind the same guard. Its finding is already in findings: this only asks whether there was one.
+        if check_running_config_complete(host_ip, running_config_facts, privilege_level) == []:
+            findings.extend(
+                check_cdp_on_access_ports(host_ip, running_config_facts, show_cdp_neighbors_detail_facts)
+            )
+    if "show interfaces switchport" in outputs:
+        show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
+        findings.extend(check_dtp(host_ip, show_interfaces_switchport_facts))
+        findings.extend(check_native_vlan(host_ip, show_interfaces_switchport_facts))
+        findings.extend(check_access_vlan(host_ip, show_interfaces_switchport_facts))
+    if "show interfaces" in outputs:
+        show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
+        findings.extend(check_unused_port_not_shutdown(host_ip, show_interfaces_facts))
     if "show vlan" in outputs:
         show_vlan_facts = ParseShowVlan(outputs["show vlan"])
         # No rules on it yet: the unused ports rule comes here (with show interfaces).

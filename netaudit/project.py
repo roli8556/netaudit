@@ -10,6 +10,8 @@ from netaudit.connection import CommandFailed, ConfirmHostKey, ConnectFailed, Co
 from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
+from netaudit.parsers import ParseShowPrivilege, ParseShowVersion
+from netaudit.report import report_csv, report_text
 from netaudit.scans.scans import SCAN_TYPES, Scan
 
 
@@ -201,14 +203,22 @@ class Project:
         )
 
     def check_connectivity(self, confirm_host_key: ConfirmHostKey | None) -> None:
-        """Log in to every host, one at a time, and close again.
+        """Log in to every host, one at a time, read its hostname and privilege level, and close again.
 
-        self.connectivity then holds each host's IP with None if logging in worked, else why it failed.
+        self.connectivity then holds each host's IP with None if logging in and both commands worked, else
+        why it failed.
 
         confirm_host_key is asked about devices seen for the first time (None: nobody to ask). A key trusted
         on the way is stored with set_host_key, only if the login worked. A host that fails gets a WARNING
-        in the log with the reason."""
+        in the log with the reason.
+
+        The hostname comes from show version, the level from show privilege. A new or changed value is
+        logged (with the old one) and set on the Host. A device that gives no valid value keeps the one
+        stored before. If anything changed, the hosts are saved once after all hosts. If that save fails,
+        the OSError goes up and the new values stay in memory (decided by me): they are facts just read
+        from the device, so putting the old ones back would only bring back stale data."""
         self.connectivity = {}  # start fresh: only the hosts there are now
+        device_info_changed = False  # True once any host's hostname or level changed: then save the hosts
         for host in self.hosts:
             try:
                 with Connection(
@@ -220,10 +230,35 @@ class Project:
                 ) as connection:  # logging in is the test
                     if connection.new_host_public_key is not None:
                         self.set_host_key(host.ip, connection.new_host_public_key)
+                    # Both parsers keep only a valid value (device text), else None: then the stored one stays.
+                    # Each change is logged before it is set, while the Host still holds the old value.
+                    hostname = ParseShowVersion(connection.run("show version")).hostname
+                    if hostname is not None and hostname != host.hostname:
+                        was = host.hostname if host.hostname is not None else "not read yet"
+                        self.log.write(
+                            LogEntry(f"Hostname of {host.ip} is {hostname} (was {was})", LogCategory.HOST),
+                            self.enc_handler,
+                        )
+                        host.hostname = hostname
+                        device_info_changed = True
+                    level = ParseShowPrivilege(connection.run("show privilege")).level
+                    if level is not None and level != host.privilege_level:
+                        was = str(host.privilege_level) if host.privilege_level is not None else "not read yet"
+                        self.log.write(
+                            LogEntry(f"Privilege level of {host.ip} is {level} (was {was})", LogCategory.HOST),
+                            self.enc_handler,
+                        )
+                        host.privilege_level = level
+                        device_info_changed = True
                 self.connectivity[host.ip] = None
             except ConnectFailed as error:
                 self.connectivity[host.ip] = str(error)
                 self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+            except CommandFailed as error:  # logged in, but a command failed: a scan would fail the same way
+                self.connectivity[host.ip] = str(error)
+                self.log.write(LogEntry(str(error), LogCategory.HOST, LogLevel.WARNING), self.enc_handler)
+        if device_info_changed:
+            self.save_hosts()  # once for all hosts
 
     def run_scan(self, scan: Scan) -> Scan:
         """Run scan.collect on each host that logged in at the last check_connectivity, save the scan, and return it.
@@ -306,6 +341,45 @@ class Project:
         if host_ip is not None:
             name = f"{name} for {host_ip}"
         self.log.write(LogEntry(f"Checked {name}: {scan.findings_summary()}", LogCategory.CHECK), self.enc_handler)
+
+    def export_report(self, scan: Scan, folder: Path, kind: str, advisories_checked: bool) -> Path:
+        """Check the scan for every host, write its report as an UNENCRYPTED file in folder, log it and return the
+        file's path. Only on the user's explicit request: the file lists this network's weaknesses in plain text.
+
+        kind is "txt" (report_text) or "csv" (report_csv). advisories_checked says whether advisory data existed
+        (the menu knows): the text report then says known vulnerabilities were not checked. The file is named
+        <project folder>_<scan time>_report_exported-<export time>.<kind>: the project folder's name was checked
+        as a safe folder name when the project was created, the project's own name (any printable text) may hold
+        / or :. Never overwrites: FileExistsError if that file exists (two exports of a scan in the same second).
+        Raises ValueError for another kind or a folder that isn't a directory, and OSError if writing fails; then
+        nothing is logged (the check is logged by check_scan)."""
+        if kind != "txt" and kind != "csv":
+            raise ValueError(f"A report is txt or csv, not {kind!r}")
+        if not folder.is_dir():
+            raise ValueError(f"{folder} is not a folder")
+        self.check_scan(scan)  # findings aren't saved: worked out again, for every host
+        hostnames = {}  # IP -> the name read from the device, None if not read yet
+        for host in self.hosts:
+            hostnames[host.ip] = host.hostname
+        exported_at = datetime.now()  # one time for the file name and the report's header
+        if kind == "txt":
+            text = report_text(scan, self.config.name, hostnames, exported_at, advisories_checked)
+            encoding = "utf-8"
+        else:
+            text = report_csv(scan, hostnames)
+            encoding = "utf-8-sig"  # with a BOM, so Excel reads it as UTF-8 and doesn't garble non-ASCII text
+        path = folder / (
+            f"{self.path.name}_{scan.performed_at:%Y-%m-%d_%H-%M-%S}"
+            f"_report_exported-{exported_at:%Y-%m-%d_%H-%M-%S}.{kind}"
+        )
+        # x: never overwrite. newline="": write the text's line endings as they are (CSV's \r\n not doubled).
+        with path.open("x", encoding=encoding, newline="") as file:
+            file.write(text)
+        self.log.write(
+            LogEntry(f"Exported an unencrypted {kind} report to {path}", LogCategory.PROJECT, LogLevel.SECURITY),
+            self.enc_handler,
+        )
+        return path
 
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":

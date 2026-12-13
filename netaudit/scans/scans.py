@@ -85,7 +85,7 @@ class Scan:
 
 # The commands a static scan collects, grouped by topic. Every one must also be in READ_COMMANDS, or run()
 # refuses it. A new command goes in its topic's tuple; a new topic is a new tuple in STATIC_SCAN_TOPICS.
-DEVICE_INFO_COMMANDS = ("show version",)  # what the device is. The comma makes it a tuple of one command
+DEVICE_INFO_COMMANDS = ("show version", "show privilege")  # what the device is, and what we may see on it
 INTERFACES_COMMANDS = ("show interfaces switchport", "show interfaces")  # each interface's settings and state
 NEIGHBORS_COMMANDS = ("show cdp neighbors detail",)  # the devices it sees on its ports
 SWITCHING_COMMANDS = ("show vlan", "show spanning-tree", "show vtp status")  # VLANs, spanning tree, VTP, later EtherChannel

@@ -253,7 +253,7 @@ def check_known_vulnerabilities(host_ip: str, facts: ParseShowVersion, advisorie
             score = "no CVSS score"
         fix_lines = []
         if advisory.conditions is not None:
-            fix_lines.append("\nCHECK WHETHER THE VULNERABILITY APPLIES TO THIS DEVICE:")
+            fix_lines.append("CHECK WHETHER THE VULNERABILITY APPLIES TO THIS DEVICE:")
             for line in advisory.conditions.splitlines():
                 fix_lines.append("  " + line)
         fix_lines.append(

@@ -12,6 +12,7 @@ from netaudit.parsers import (
     ParseShowSpanningTree,
     ParseShowVersion,
     ParseShowVlan,
+    ParseShowPrivilege,
     ParseShowVtpStatus,
     StpPort,
     Vlan,
@@ -172,6 +173,38 @@ def test_empty_running_config_output() -> None:
     assert config.sections == {}
 
 
+def test_running_config_sample_is_complete() -> None:
+    """The sample ends with "end"."""
+    output = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    assert ParseShowRunningConfig(output).complete is True
+
+
+def test_running_config_cut_off_is_not_complete() -> None:
+    """Everything up to the last interface, then the output stops: not complete, sections still read."""
+    output = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    cut = output[: output.index("interface Vlan99")]
+    config = ParseShowRunningConfig(cut)
+    assert config.complete is False
+    assert "interface Ethernet0/0" in config.sections
+
+
+def test_running_config_empty_output_is_not_complete() -> None:
+    """Nothing received: not complete."""
+    assert ParseShowRunningConfig("").complete is False
+
+
+def test_running_config_refused_is_not_complete() -> None:
+    """A refusal by command authorization isn't a config: no "end" line."""
+    assert ParseShowRunningConfig("Command authorization failed.\n").complete is False
+
+
+def test_running_config_top_level_line_starting_with_end_is_kept() -> None:
+    """Only the exact "end" line is the end: a made-up "endpoint-test" line stays a section."""
+    config = ParseShowRunningConfig("endpoint-test\n x\nend\n")
+    assert config.sections == {"endpoint-test": ["x"]}
+    assert config.complete is True
+
+
 def test_empty_interfaces_switchport_output() -> None:
     """A device without switch ports (a router) prints nothing: no ports, no error."""
     assert ParseShowInterfacesSwitchport("").ports == {}
@@ -227,6 +260,23 @@ def test_interfaces_switchport_skips_lines_without_a_key() -> None:
 def test_interfaces_switchport_ignores_fields_before_the_first_port() -> None:
     """A "Key: Value" line with no "Name:" line before it belongs to no port, so it is left out."""
     assert ParseShowInterfacesSwitchport("Switchport: Enabled\n").ports == {}
+
+
+def test_interfaces_switchport_lab_sample() -> None:
+    """The real SW1 output: four ports, every field read, and "Capture Mode Disabled" (no ": ") skipped.
+    Et0/1 and Et0/3 are dynamic auto, operating as access ports (auto on both ends never forms a trunk)."""
+    output = (SAMPLES / "show_interfaces_switchport_iol_l2.txt").read_text(encoding="utf-8")
+    ports = ParseShowInterfacesSwitchport(output).ports
+    assert list(ports) == ["Et0/0", "Et0/1", "Et0/2", "Et0/3"]
+    assert ports["Et0/0"]["Administrative Mode"] == "static access"
+    assert ports["Et0/0"]["Negotiation of Trunking"] == "Off"
+    assert ports["Et0/0"]["Access Mode VLAN"] == "99 (MGMT)"
+    assert ports["Et0/1"]["Administrative Mode"] == "dynamic auto"
+    assert ports["Et0/1"]["Operational Mode"] == "static access"
+    assert ports["Et0/1"]["Negotiation of Trunking"] == "On"
+    assert ports["Et0/3"]["Appliance trust"] == "none"  # the last line of the last port
+    assert "Capture Mode Disabled" not in ports["Et0/0"]
+    assert len(ports["Et0/0"]) == 24  # the block has 25 lines with ": ", one of them the Name line
 
 
 def test_empty_cdp_neighbors_detail_output() -> None:
@@ -803,3 +853,35 @@ def test_vtp_status_with_windows_line_endings() -> None:
     """\\r\\n line endings give the same facts."""
     output = (SAMPLES / "show_vtp_status_iol_l2.txt").read_text(encoding="utf-8")
     assert vars(ParseShowVtpStatus(output.replace("\n", "\r\n"))) == vars(ParseShowVtpStatus(output))
+
+
+def test_show_privilege_reads_the_level_from_the_sample() -> None:
+    """The sample: the netaudit user at level 15."""
+    output = (SAMPLES / "show_privilege_iol_l2.txt").read_text(encoding="utf-8")
+    assert ParseShowPrivilege(output).level == 15
+
+
+def test_show_privilege_reads_a_low_level() -> None:
+    """Level 1, a normal user: the running-config may then be incomplete."""
+    assert ParseShowPrivilege("Current privilege level is 1\n").level == 1
+
+
+def test_show_privilege_refused_command_gives_none() -> None:
+    """At level 0 'show' is refused: no line, so no level (not 0: we don't know it)."""
+    output = "show privilege\n     ^\n% Invalid input detected at '^' marker.\n"
+    assert ParseShowPrivilege(output).level is None
+
+
+def test_show_privilege_empty_output_gives_none() -> None:
+    """No output at all: unknown."""
+    assert ParseShowPrivilege("").level is None
+
+
+def test_show_privilege_out_of_range_gives_none() -> None:
+    """16 isn't a Cisco privilege level: treated as unknown, never stored."""
+    assert ParseShowPrivilege("Current privilege level is 16\n").level is None
+
+
+def test_show_privilege_with_windows_line_endings() -> None:
+    """\r\n line endings give the same level."""
+    assert ParseShowPrivilege("Current privilege level is 15\r\n").level == 15
