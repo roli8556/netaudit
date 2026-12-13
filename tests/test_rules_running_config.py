@@ -14,6 +14,7 @@ from netaudit.rules.rules_running_config import (
     check_vty_access_class,
     check_vty_telnet,
     check_weak_password_storage,
+    get_defined_acls,
     run_running_config_rules,
 )
 
@@ -300,6 +301,17 @@ def test_runner_at_level_15_runs_the_vty_telnet_rule() -> None:
     facts = ParseShowRunningConfig("line vty 0 4\n transport input telnet\nend\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert "vty-telnet" in rules  # vty-access-class too: this vty has no ACL
+
+
+def test_get_defined_acls_finds_numbered_and_named_ipv4_acls() -> None:
+    """Numbered, standard and extended named ACLs are found; an IPv6 ACL doesn't filter IPv4, so it isn't."""
+    config = (
+        "access-list 10 permit 192.0.2.0 0.0.0.255\n"
+        "ip access-list standard MGMT\n permit 192.0.2.0 0.0.0.255\n"
+        "ip access-list extended EDGE\n permit ip any any\n"
+        "ipv6 access-list V6\n permit ipv6 any any\n"
+    )
+    assert get_defined_acls(ParseShowRunningConfig(config)) == {"10", "MGMT", "EDGE"}
 
 
 @pytest.mark.parametrize(

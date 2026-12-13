@@ -191,6 +191,20 @@ def check_vty_telnet(host_ip: str, facts: ParseShowRunningConfig) -> list[Findin
     return findings
 
 
+def get_defined_acls(facts: ParseShowRunningConfig) -> set[str]:
+    """The name or number of every IPv4 ACL defined in the config: numbered ones as
+    "access-list 10 permit ...", named ones as "ip access-list standard NAME" or "ip access-list extended NAME".
+    Used by the rules that check whether a line's ACL exists (vty access-class, SNMP community)."""
+    acls = set()
+    for section in facts.sections:
+        words = section.split()
+        if words[0] == "access-list" and len(words) >= 2:
+            acls.add(words[1])
+        if len(words) >= 4 and words[0] == "ip" and words[1] == "access-list" and words[2] in ("standard", "extended"):
+            acls.add(words[3])
+    return acls
+
+
 def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
     """Vty lines that any address can log in to: no "access-class <acl> in", or one that names an ACL
     not defined in the config (then IOS probably permits everyone: not verified on a device).
@@ -198,16 +212,8 @@ def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[
     Checks every "line vty ..." section on its own, one MEDIUM finding each. A section with
     "transport input none" is left out: nobody can log in there. Only the "in" direction counts, and
     only IPv4 ("ipv6 access-class" doesn't restrict IPv4 logins)."""
-    # First every ACL defined in the config, by name or number: numbered ones as "access-list 10 permit ...",
-    # named ones as "ip access-list standard NAME" or "ip access-list extended NAME"
-    defined_acls = set()
-    for section in facts.sections:
-        words = section.split()
-        if words[0] == "access-list" and len(words) >= 2:
-            defined_acls.add(words[1])
-        if len(words) >= 4 and words[0] == "ip" and words[1] == "access-list" and words[2] in ("standard", "extended"):
-            defined_acls.add(words[3])
-    # Then whether each vty section uses one of them
+    # First every ACL defined in the config, then whether each vty section uses one of them
+    defined_acls = get_defined_acls(facts)
     findings = []
     for section in facts.sections:
         if not section.startswith("line vty"):
