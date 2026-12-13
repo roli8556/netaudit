@@ -176,10 +176,12 @@ Update this section in the commit of every step.
       check_vty_access_class also gets get_defined_acls's set (made once). The runner calls check_lines.
       Findings now come section by section. Weak passwords stay their own rule (enable and username too).
       A new check on line sections goes in check_lines, not in the runner.
-  show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp (planned 2026-12-13, decided by
+  show interfaces switchport (new rules_interfaces_switchport.py): [x] B1 dtp (2026-12-13, decided by
       me): Administrative Mode dynamic auto/desirable MEDIUM, trunk with Negotiation of Trunking On LOW, else
       nothing; Switchport Disabled skipped. Fix by Operational Mode (trunk: mode trunk + nonegotiate, else
-      mode access). Short port names as printed. B1a sample [x], B1b rule [ ].  [ ] B2 native-vlan-1 (MEDIUM,
+      mode access). Short port names as printed. B1a sample [x], B1b rule [x]: check_dtp in
+      rules_interfaces_switchport.py, called in run_rules' switchport block (not behind the running-config
+      guard: a show command isn't cut down by privilege). SW1: Et0/1 and Et0/3 MEDIUM.  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
   (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
   Findings never quote a password, hash or SNMP community.
@@ -188,7 +190,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1028 passed.
+  Expected: 1039 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -530,7 +532,7 @@ Update this section in the commit of every step.
       MACs, IPs or serials in it). Et0/1 (to SW2) and Et0/3 are dynamic auto, operating as static access:
       auto on both ends never forms a trunk, so the SW1-SW2 link is not a trunk now. [x] R5c (by me): collected in StaticScan, in
       INTERFACES_COMMANDS; run_rules creates the facts
-      (not used yet). [ ] R5d: check_dtp.
+      (not used yet). [x] R5d: check_dtp, done as v1 B1.
 - [ ] S8. Connectivity check (decided by me to build now: it changes how the scan is started)
   [x] S8a1: `ConnectFailed` from `__enter__`, one type for every connect failure.
   [x] S8a2: `Project.check_connectivity(confirm_host_key)`: a full SSH login to every host, one by one, then close.
@@ -599,7 +601,8 @@ Order: A, C, D (structure), then B (encryption), then E.
   (one file from Cisco's CSAF folder, CSAF_URL), read_changes, changed_csaf_files, AdvisoryChanges,
   check_advisories (what to download) and update_advisories (download it, rebuild the index).
 - `netaudit/rules/` (decided by me 2026-12-05: one file per command the rules read, so no file grows huge):
-  `rules_show_version.py` (the rules on show version), `rules_running_config.py` (the rules on the
+  `rules_show_version.py` (the rules on show version), `rules_interfaces_switchport.py` (the rules on
+  show interfaces switchport), `rules_running_config.py` (the rules on the
   running-config, plus the guard check_running_config_complete and run_running_config_rules, which runs
   them only on a complete config), `run_rules.py` (run_rules: parses the outputs and runs
   every rule that has its facts). Rules are plain functions from (host_ip, parsed facts) to list[Finding].

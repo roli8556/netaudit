@@ -146,10 +146,10 @@ def test_run_rules_runs_every_running_config_rule() -> None:
     ]
 
 
-def test_run_rules_with_only_show_interfaces_switchport_finds_nothing_yet() -> None:
-    """Its facts are parsed on their own, but no rule uses them yet."""
+def test_run_rules_runs_the_dtp_rule_on_show_interfaces_switchport() -> None:
+    """A dynamic auto port in show interfaces switchport is found through run_rules."""
     outputs = {"show interfaces switchport": "Name: Et0/1\nAdministrative Mode: dynamic auto\n"}
-    assert run_rules("192.0.2.11", outputs, None, NOW) == []
+    assert [finding.rule for finding in run_rules("192.0.2.11", outputs, None, NOW)] == ["dtp"]
 
 
 def test_run_rules_with_only_show_cdp_neighbors_detail_finds_nothing_yet() -> None:

@@ -23,6 +23,7 @@ from netaudit.rules.rules_show_version import (
     check_software_age,
     check_uptime,
 )
+from netaudit.rules.rules_interfaces_switchport import check_dtp
 from netaudit.rules.rules_running_config import (
     check_cdp_on_access_ports,
     check_running_config_complete,
@@ -72,7 +73,7 @@ def run_rules(
             )
     if "show interfaces switchport" in outputs:
         show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
-        # No rules on it yet: check_dtp (R5d) comes here.
+        findings.extend(check_dtp(host_ip, show_interfaces_switchport_facts))
     if "show interfaces" in outputs:
         show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
         # No rules on it yet.
