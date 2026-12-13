@@ -201,9 +201,19 @@ Update this section in the commit of every step.
   Every new rule is wired so run_rules runs it, in the same step (decided by me 2026-12-10): a running-config
   rule in run_running_config_rules, any other in its command's block in run_rules. Tested through
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
-- v1 after the rules: the report.
+- v1 after the rules: the report (decided by me 2026-12-13): text or CSV, picked in the menu; never encrypted, so
+  exporting is always asked for explicitly; the user types a folder, netaudit picks the file name; a SECURITY log
+  entry for each export. Text: header (project, scan, export time), summary (hosts checked with names, not
+  reached with reason, findings count, "known vulnerabilities not checked" when so), then each host (by address)
+  with its findings worst first. print_findings stays as it is (decided by me).
+  [x] R1 (2026-12-13): netaudit/report.py, report_text(scan, project_name, hostnames, exported_at,
+      advisories_checked) -> str, host_name, and its own copy of make_printable (decided by me: report.py doesn't
+      import the menu). Only builds text, never checks, writes or prints.
+  [ ] R2 report_csv (formula guard: a cell starting with = + - @ gets a ' in front)  [ ] R3 Project.export_report
+      (check, build, write with "x", SECURITY log)  [ ] R4a choose_scan (refactor of run_check_scan_menu)
+  [ ] R4b "R. Export report" in the scan menu
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1068 passed.
+  Expected: 1078 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
@@ -630,6 +640,7 @@ Order: A, C, D (structure), then B (encryption), then E.
   ParseShowVtpStatus, the VTP mode, version, domain and revision.
   ParseShowPrivilege, the SSH user's privilege level in the session.
 - `netaudit/findings.py`: Severity and Finding (one problem found on one host by one rule).
+- `netaudit/report.py`: report_text, a checked scan's findings as a plain-text report (never encrypted).
 - `tests/conftest.py`: fixtures shared by test files: `enc_handler` (fast, fixed salt) and `fast_argon2`
   (makes new projects use tiny Argon2 settings), and PROJECT_PASSWORD.
 
