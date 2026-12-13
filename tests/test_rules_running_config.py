@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from netaudit.findings import Severity
+from netaudit.findings import Finding, Severity
 from netaudit.parsers import ParseShowCdpNeighborsDetail, ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
     check_cdp_on_access_ports,
     check_exec_timeout,
     check_http_server,
+    check_lines,
     check_running_config_complete,
     check_snmp_community,
     check_vty_access_class,
@@ -24,6 +25,24 @@ from netaudit.rules.rules_running_config import (
 SAMPLES = Path(__file__).parent / "samples"
 # Both web servers explicitly off: added to configs that test another rule, so http-server finds nothing
 HTTP_OFF = "no ip http server\nno ip http secure-server\n"
+
+
+def line_section(config: str) -> tuple[str, list[str]]:
+    """The first "line ..." section of a config and its lines: what check_lines passes to each line check."""
+    facts = ParseShowRunningConfig(config)
+    for section in facts.sections:
+        if section.startswith("line "):
+            return section, facts.sections[section]
+    raise ValueError("the config has no line section")
+
+
+def line_findings(config: str, rule: str) -> list[Finding]:
+    """check_lines on a whole config, only the findings of one rule."""
+    findings = []
+    for finding in check_lines("192.0.2.11", ParseShowRunningConfig(config)):
+        if finding.rule == rule:
+            findings.append(finding)
+    return findings
 
 
 def test_access_port_without_bpdu_guard_is_a_medium_finding() -> None:
@@ -253,8 +272,8 @@ def test_enable_password_fix_removes_it() -> None:
 @pytest.mark.parametrize("protocols", ["telnet", "all", "telnet ssh", "ssh telnet"])
 def test_vty_accepting_telnet_is_a_high_finding(protocols: str) -> None:
     """Telnet alone, all protocols, or Telnet next to SSH: Telnet is accepted."""
-    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n transport input {protocols}\n")
-    findings = check_vty_telnet("192.0.2.11", config)
+    section, lines = line_section(f"line vty 0 4\n login local\n transport input {protocols}\n")
+    findings = check_vty_telnet("192.0.2.11", section, lines)
     assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.HIGH)]
     assert findings[0].rule == "vty-telnet"
     assert "line vty 0 4\n transport input ssh\n" in findings[0].fix
@@ -263,24 +282,21 @@ def test_vty_accepting_telnet_is_a_high_finding(protocols: str) -> None:
 @pytest.mark.parametrize("protocols", ["ssh", "none"])
 def test_vty_with_ssh_or_none_is_no_finding(protocols: str) -> None:
     """Only SSH, or no remote login at all: nothing to report."""
-    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n transport input {protocols}\n")
-    assert check_vty_telnet("192.0.2.11", config) == []
+    section, lines = line_section(f"line vty 0 4\n login local\n transport input {protocols}\n")
+    assert check_vty_telnet("192.0.2.11", section, lines) == []
 
 
 def test_vty_without_transport_input_is_an_info_finding() -> None:
     """No transport input line: the default depends on the IOS version, so only INFO."""
-    config = ParseShowRunningConfig("line vty 0 4\n login local\n")
-    findings = check_vty_telnet("192.0.2.11", config)
+    section, lines = line_section("line vty 0 4\n login local\n")
+    findings = check_vty_telnet("192.0.2.11", section, lines)
     assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.INFO)]
 
 
 def test_each_vty_section_is_checked_on_its_own() -> None:
     """0 4 accepts Telnet, 5 15 has no transport input line: two findings, each at its own section."""
-    config = ParseShowRunningConfig(
-        "line vty 0 4\n transport input telnet ssh\n"
-        "line vty 5 15\n login local\n"
-    )
-    findings = check_vty_telnet("192.0.2.11", config)
+    config = "line vty 0 4\n transport input telnet ssh\nline vty 5 15\n login local\n"
+    findings = line_findings(config, "vty-telnet")
     assert [(finding.where, finding.severity) for finding in findings] == [
         ("line vty 0 4", Severity.HIGH),
         ("line vty 5 15", Severity.INFO),
@@ -289,14 +305,13 @@ def test_each_vty_section_is_checked_on_its_own() -> None:
 
 def test_console_line_is_not_checked_for_telnet() -> None:
     """Only vty lines are remote logins: a console line is left out."""
-    config = ParseShowRunningConfig("line con 0\n transport input telnet\n")
-    assert check_vty_telnet("192.0.2.11", config) == []
+    assert line_findings("line con 0\n transport input telnet\n", "vty-telnet") == []
 
 
 def test_lab_sample_vty_is_no_finding() -> None:
     """The sample's line vty 0 4 has transport input ssh."""
-    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
-    assert check_vty_telnet("192.0.2.11", facts) == []
+    config = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    assert line_findings(config, "vty-telnet") == []
 
 
 def test_runner_at_level_15_runs_the_vty_telnet_rule() -> None:
@@ -329,7 +344,9 @@ def test_get_defined_acls_finds_numbered_and_named_ipv4_acls() -> None:
 )
 def test_vty_with_a_defined_access_class_is_no_finding(config: str) -> None:
     """An inbound access-class naming an ACL that exists, or no remote login at all: nothing to report."""
-    assert check_vty_access_class("192.0.2.11", ParseShowRunningConfig(config)) == []
+    section, lines = line_section(config)
+    defined_acls = get_defined_acls(ParseShowRunningConfig(config))
+    assert check_vty_access_class("192.0.2.11", section, lines, defined_acls) == []
 
 
 @pytest.mark.parametrize(
@@ -342,7 +359,9 @@ def test_vty_with_a_defined_access_class_is_no_finding(config: str) -> None:
 )
 def test_vty_without_an_inbound_access_class_is_a_medium_finding(config: str) -> None:
     """No inbound IPv4 access-class: any address can try to log in."""
-    findings = check_vty_access_class("192.0.2.11", ParseShowRunningConfig(config))
+    section, lines = line_section(config)
+    defined_acls = get_defined_acls(ParseShowRunningConfig(config))
+    findings = check_vty_access_class("192.0.2.11", section, lines, defined_acls)
     assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.MEDIUM)]
     assert findings[0].rule == "vty-access-class"
     assert "has no access-class" in findings[0].problem
@@ -351,43 +370,43 @@ def test_vty_without_an_inbound_access_class_is_a_medium_finding(config: str) ->
 
 def test_vty_with_an_undefined_access_class_is_a_medium_finding() -> None:
     """access-class 99 in, but no ACL 99 (only ACL 10): the line only looks protected."""
-    config = ParseShowRunningConfig(
-        "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 99 in\n"
-    )
-    findings = check_vty_access_class("192.0.2.11", config)
+    config = "access-list 10 permit 192.0.2.0 0.0.0.255\nline vty 0 4\n access-class 99 in\n"
+    section, lines = line_section(config)
+    defined_acls = get_defined_acls(ParseShowRunningConfig(config))
+    findings = check_vty_access_class("192.0.2.11", section, lines, defined_acls)
     assert [finding.severity for finding in findings] == [Severity.MEDIUM]
     assert "ACL 99 isn't defined" in findings[0].problem
 
 
 def test_access_list_number_must_match_exactly() -> None:
     """ACL 100 is defined, the vty uses 10: "access-list 100 ..." must not count as ACL 10."""
-    config = ParseShowRunningConfig(
-        "access-list 100 permit tcp any any eq 22\nline vty 0 4\n access-class 10 in\n"
-    )
-    findings = check_vty_access_class("192.0.2.11", config)
+    config = "access-list 100 permit tcp any any eq 22\nline vty 0 4\n access-class 10 in\n"
+    section, lines = line_section(config)
+    defined_acls = get_defined_acls(ParseShowRunningConfig(config))
+    findings = check_vty_access_class("192.0.2.11", section, lines, defined_acls)
     assert "ACL 10 isn't defined" in findings[0].problem
 
 
 def test_each_vty_section_gets_its_own_access_class_finding() -> None:
     """0 4 is restricted, 5 15 isn't: one finding, at 5 15."""
-    config = ParseShowRunningConfig(
+    config = (
         "access-list 10 permit 192.0.2.0 0.0.0.255\n"
         "line vty 0 4\n access-class 10 in\n"
         "line vty 5 15\n login local\n"
     )
-    findings = check_vty_access_class("192.0.2.11", config)
+    findings = line_findings(config, "vty-access-class")
     assert [finding.where for finding in findings] == ["line vty 5 15"]
 
 
 def test_console_line_is_not_checked_for_access_class() -> None:
     """Only vty lines are remote logins: a console line is left out."""
-    assert check_vty_access_class("192.0.2.11", ParseShowRunningConfig("line con 0\n login local\n")) == []
+    assert line_findings("line con 0\n login local\n", "vty-access-class") == []
 
 
 def test_lab_sample_vty_has_no_access_class() -> None:
     """The sample's line vty 0 4 has no access-class: one finding, as on SW1."""
-    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
-    findings = check_vty_access_class("192.0.2.11", facts)
+    config = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    findings = line_findings(config, "vty-access-class")
     assert [finding.where for finding in findings] == ["line vty 0 4"]
 
 
@@ -570,8 +589,8 @@ def test_lab_sample_access_ports_have_network_neighbors() -> None:
 @pytest.mark.parametrize("timeout", ["exec-timeout 3 0", "exec-timeout 5 0", "exec-timeout 4 59"])
 def test_exec_timeout_of_5_minutes_or_less_is_no_finding(timeout: str) -> None:
     """At most MAX_EXEC_TIMEOUT_SECONDS: idle sessions close soon enough."""
-    config = ParseShowRunningConfig(f"line vty 0 4\n login local\n {timeout}\n")
-    assert check_exec_timeout("192.0.2.11", config) == []
+    section, lines = line_section(f"line vty 0 4\n login local\n {timeout}\n")
+    assert check_exec_timeout("192.0.2.11", section, lines) == []
 
 
 @pytest.mark.parametrize(
@@ -587,8 +606,8 @@ def test_exec_timeout_of_5_minutes_or_less_is_no_finding(timeout: str) -> None:
 )
 def test_long_missing_or_no_exec_timeout_is_a_low_finding(timeout_line: str) -> None:
     """Longer than 5 minutes, IOS's 10-minute default, or never: one LOW finding for the section."""
-    config = ParseShowRunningConfig("line vty 0 4\n login local\n" + timeout_line)
-    findings = check_exec_timeout("192.0.2.11", config)
+    section, lines = line_section("line vty 0 4\n login local\n" + timeout_line)
+    findings = check_exec_timeout("192.0.2.11", section, lines)
     assert [(finding.where, finding.severity) for finding in findings] == [("line vty 0 4", Severity.LOW)]
     assert findings[0].rule == "exec-timeout"
     assert "line vty 0 4\n exec-timeout 5 0\n" in findings[0].fix
@@ -603,32 +622,33 @@ def test_long_missing_or_no_exec_timeout_is_a_low_finding(timeout_line: str) -> 
 )
 def test_lines_without_a_session_are_no_exec_timeout_finding(config: str) -> None:
     """Nobody gets a session on these lines, so there is nothing to time out."""
-    assert check_exec_timeout("192.0.2.11", ParseShowRunningConfig(config)) == []
+    section, lines = line_section(config)
+    assert check_exec_timeout("192.0.2.11", section, lines) == []
 
 
 def test_console_with_transport_input_none_is_still_checked() -> None:
     """On the console, transport input only controls reverse telnet: a local session still opens."""
-    config = ParseShowRunningConfig("line con 0\n transport input none\n")
-    assert [finding.where for finding in check_exec_timeout("192.0.2.11", config)] == ["line con 0"]
+    section, lines = line_section("line con 0\n transport input none\n")
+    assert [finding.where for finding in check_exec_timeout("192.0.2.11", section, lines)] == ["line con 0"]
 
 
 def test_each_line_section_gets_its_own_exec_timeout_finding() -> None:
     """con, aux and vty are each checked on their own; a non-line section is not checked."""
-    config = ParseShowRunningConfig(
+    config = (
         "interface Ethernet0/1\n description not a line\n"
         "line con 0\n exec-timeout 0 0\n"
         "line aux 0\n"
         "line vty 0 4\n exec-timeout 5 0\n"
         "line vty 5 15\n exec-timeout 15 0\n"
     )
-    findings = check_exec_timeout("192.0.2.11", config)
+    findings = line_findings(config, "exec-timeout")
     assert [finding.where for finding in findings] == ["line con 0", "line aux 0", "line vty 5 15"]
 
 
 def test_lab_sample_lines_have_no_exec_timeout() -> None:
     """The sample's con 0, aux 0 and vty 0 4 have no exec-timeout line, as on SW1: three LOW findings."""
-    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
-    findings = check_exec_timeout("192.0.2.11", facts)
+    config = (SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8")
+    findings = line_findings(config, "exec-timeout")
     assert [finding.where for finding in findings] == ["line con 0", "line aux 0", "line vty 0 4"]
 
 
@@ -637,3 +657,21 @@ def test_runner_at_level_15_runs_the_exec_timeout_rule() -> None:
     facts = ParseShowRunningConfig("line con 0\n logging synchronous\n" + HTTP_OFF + "end\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["exec-timeout"]
+
+
+def test_check_lines_runs_each_check_on_its_kind_of_line() -> None:
+    """con and aux get exec-timeout only, vty gets all three, section by section; other lines nothing."""
+    config = (
+        "line con 0\n transport input telnet\n"  # telnet on the console: no vty-telnet finding
+        "line aux 0\n"
+        "line vty 0 4\n transport input telnet\n"
+        "line tty 1\n"  # not con, aux or vty: not checked
+    )
+    findings = check_lines("192.0.2.11", ParseShowRunningConfig(config))
+    assert [(finding.where, finding.rule) for finding in findings] == [
+        ("line con 0", "exec-timeout"),
+        ("line aux 0", "exec-timeout"),
+        ("line vty 0 4", "vty-telnet"),
+        ("line vty 0 4", "vty-access-class"),
+        ("line vty 0 4", "exec-timeout"),
+    ]

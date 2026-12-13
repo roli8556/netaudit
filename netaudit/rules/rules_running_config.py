@@ -147,48 +147,43 @@ def check_weak_password_storage(host_ip: str, facts: ParseShowRunningConfig) -> 
     return findings
 
 
-def check_vty_telnet(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
-    """Vty lines that accept Telnet, which sends logins and commands in plain text.
+def check_vty_telnet(host_ip: str, section: str, lines: list[str]) -> list[Finding]:
+    """One "line vty ..." section that accepts Telnet, which sends logins and commands in plain text.
 
-    Checks every "line vty ..." section on its own. "transport input" with telnet or all is one HIGH
-    finding. ssh or none: no finding. No transport input line: one INFO finding, because the default
-    differs between IOS versions and the running-config doesn't show it."""
-    findings = []
-    for section in facts.sections:
-        if not section.startswith("line vty"):
-            continue
-        protocols = None  # the words after "transport input", None = the section has no such line
-        for line in facts.sections[section]:
-            if line.startswith("transport input "):
-                protocols = line.split()[2:]  # "transport input telnet ssh" -> ["telnet", "ssh"]
-        fix = (
-            "netaudit logged in over SSH, so SSH works on this device.\n"
-            f"configure terminal\n{section}\n transport input ssh\nend\n"
-            "copy running-config startup-config"
+    Called by check_lines for every vty section. "transport input" with telnet or all is one HIGH finding.
+    ssh or none: no finding. No transport input line: one INFO finding, because the default differs between
+    IOS versions and the running-config doesn't show it."""
+    protocols = None  # the words after "transport input", None = the section has no such line
+    for line in lines:
+        if line.startswith("transport input "):
+            protocols = line.split()[2:]  # "transport input telnet ssh" -> ["telnet", "ssh"]
+    fix = (
+        "netaudit logged in over SSH, so SSH works on this device.\n"
+        f"configure terminal\n{section}\n transport input ssh\nend\n"
+        "copy running-config startup-config"
+    )
+    if protocols is None:
+        severity = Severity.INFO
+        problem = (
+            f"{section} has no transport input line: which protocols it accepts depends on the IOS "
+            "version's default. Set it explicitly."
         )
-        if protocols is None:
-            severity = Severity.INFO
-            problem = (
-                f"{section} has no transport input line: which protocols it accepts depends on the IOS "
-                "version's default. Set it explicitly."
-            )
-        elif "telnet" in protocols or "all" in protocols:
-            severity = Severity.HIGH
-            problem = f"{section} accepts Telnet, which sends usernames, passwords and commands in plain text."
-        else:
-            continue  # ssh or none: no finding
-        findings.append(
-            Finding(
-                rule="vty-telnet",
-                host_ip=host_ip,
-                severity=severity,
-                problem=problem,
-                fix=fix,
-                where=section,
-                origin_command="show running-config",
-            )
+    elif "telnet" in protocols or "all" in protocols:
+        severity = Severity.HIGH
+        problem = f"{section} accepts Telnet, which sends usernames, passwords and commands in plain text."
+    else:
+        return []  # ssh or none: no finding
+    return [
+        Finding(
+            rule="vty-telnet",
+            host_ip=host_ip,
+            severity=severity,
+            problem=problem,
+            fix=fix,
+            where=section,
+            origin_command="show running-config",
         )
-    return findings
+    ]
 
 
 def get_defined_acls(facts: ParseShowRunningConfig) -> set[str]:
@@ -205,53 +200,45 @@ def get_defined_acls(facts: ParseShowRunningConfig) -> set[str]:
     return acls
 
 
-def check_vty_access_class(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
-    """Vty lines that any address can log in to: no "access-class <acl> in", or one that names an ACL
-    not defined in the config (then IOS probably permits everyone: not verified on a device).
+def check_vty_access_class(
+    host_ip: str, section: str, lines: list[str], defined_acls: set[str]
+) -> list[Finding]:
+    """One "line vty ..." section that any address can log in to: no "access-class <acl> in", or one that
+    names an ACL not defined in the config (then IOS probably permits everyone: not verified on a device).
 
-    Checks every "line vty ..." section on its own, one MEDIUM finding each. A section with
-    "transport input none" is left out: nobody can log in there. Only the "in" direction counts, and
-    only IPv4 ("ipv6 access-class" doesn't restrict IPv4 logins)."""
-    # First every ACL defined in the config, then whether each vty section uses one of them
-    defined_acls = get_defined_acls(facts)
-    findings = []
-    for section in facts.sections:
-        if not section.startswith("line vty"):
-            continue
-        lines = facts.sections[section]
-        if "transport input none" in lines:
-            continue  # no remote login on these lines at all
-        acl = None  # the ACL of "access-class <acl> in", None = the section has none
-        for line in lines:
-            words = line.split()
-            if len(words) >= 3 and words[0] == "access-class" and words[2] == "in":
-                acl = words[1]
-        if acl is None:
-            problem = f"{section} has no access-class: any address that can reach the device can try to log in."
-        elif acl in defined_acls:
-            continue  # restricted by an ACL that exists: no finding
-        else:
-            problem = (
-                f"{section} uses access-class {acl}, but ACL {acl} isn't defined: any address can try to log in."
-            )
-        findings.append(
-            Finding(
-                rule="vty-access-class",
-                host_ip=host_ip,
-                severity=Severity.MEDIUM,
-                problem=problem,
-                fix=(
-                    "Permit only the addresses you manage from, or you lock yourself out (netaudit's too).\n"
-                    "configure terminal\n"
-                    "ip access-list standard MGMT-ACCESS\n permit <management network> <wildcard mask>\nexit\n"
-                    f"{section}\n access-class MGMT-ACCESS in\nend\n"
-                    "copy running-config startup-config"
-                ),
-                where=section,
-                origin_command="show running-config",
-            )
+    Called by check_lines for every vty section, with get_defined_acls's set (made once for all sections).
+    One MEDIUM finding. A section with "transport input none" is left out: nobody can log in there. Only the
+    "in" direction counts, and only IPv4 ("ipv6 access-class" doesn't restrict IPv4 logins)."""
+    if "transport input none" in lines:
+        return []  # no remote login on these lines at all
+    acl = None  # the ACL of "access-class <acl> in", None = the section has none
+    for line in lines:
+        words = line.split()
+        if len(words) >= 3 and words[0] == "access-class" and words[2] == "in":
+            acl = words[1]
+    if acl is None:
+        problem = f"{section} has no access-class: any address that can reach the device can try to log in."
+    elif acl in defined_acls:
+        return []  # restricted by an ACL that exists: no finding
+    else:
+        problem = f"{section} uses access-class {acl}, but ACL {acl} isn't defined: any address can try to log in."
+    return [
+        Finding(
+            rule="vty-access-class",
+            host_ip=host_ip,
+            severity=Severity.MEDIUM,
+            problem=problem,
+            fix=(
+                "Permit only the addresses you manage from, or you lock yourself out (netaudit's too).\n"
+                "configure terminal\n"
+                "ip access-list standard MGMT-ACCESS\n permit <management network> <wildcard mask>\nexit\n"
+                f"{section}\n access-class MGMT-ACCESS in\nend\n"
+                "copy running-config startup-config"
+            ),
+            where=section,
+            origin_command="show running-config",
         )
-    return findings
+    ]
 
 
 # The two web servers IOS can run: the config line that turns each on, its severity when on, and why.
@@ -400,56 +387,70 @@ def check_snmp_community(host_ip: str, facts: ParseShowRunningConfig) -> list[Fi
 MAX_EXEC_TIMEOUT_SECONDS = 300
 
 
-def check_exec_timeout(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
-    """Console, aux and vty lines whose idle sessions stay open too long: a session left logged in can be used
-    by whoever reaches it next (the console of an unattended switch, a forgotten SSH window).
+def check_exec_timeout(host_ip: str, section: str, lines: list[str]) -> list[Finding]:
+    """One console, aux or vty line whose idle sessions stay open too long: a session left logged in can be
+    used by whoever reaches it next (the console of an unattended switch, a forgotten SSH window).
 
-    Each "line con", "line aux" and "line vty" section on its own, one LOW finding each: no exec-timeout line
-    (IOS's default of 10 minutes, not printed), more than MAX_EXEC_TIMEOUT_SECONDS, or never ("exec-timeout 0 0"
-    or "no exec-timeout"). Left out: a line with "no exec" (no session at all) and a vty with "transport input
-    none" (no remote login; on the console it only controls reverse telnet, so the console is still checked).
-    A value that isn't digits isn't what IOS prints: that line gets no finding rather than a crash."""
+    Called by check_lines for every "line con", "line aux" and "line vty" section. One LOW finding: no
+    exec-timeout line (IOS's default of 10 minutes, not printed), more than MAX_EXEC_TIMEOUT_SECONDS, or never
+    ("exec-timeout 0 0" or "no exec-timeout"). Left out: a line with "no exec" (no session at all) and a vty
+    with "transport input none" (no remote login; on the console it only controls reverse telnet, so the
+    console is still checked). A value that isn't digits isn't what IOS prints: no finding rather than a crash."""
+    if "no exec" in lines:
+        return []  # no EXEC session on this line, so nothing to time out
+    if section.startswith("line vty") and "transport input none" in lines:
+        return []  # nobody can log in remotely on these lines
+    timeout_line = None  # the exec-timeout line as printed, None = the section has none
+    for line in lines:
+        if line.startswith("exec-timeout ") or line == "no exec-timeout":
+            timeout_line = line
+    if timeout_line is None:
+        problem = f"{section} has no exec-timeout line: idle sessions stay open for IOS's default of 10 minutes."
+    elif timeout_line == "no exec-timeout":
+        problem = f"{section} has 'no exec-timeout': idle sessions never close."
+    else:
+        words = timeout_line.split()  # "exec-timeout 10 30" -> ["exec-timeout", "10", "30"]
+        if len(words) == 2:
+            words.append("0")  # "exec-timeout 60": the seconds are left out, so 0
+        if len(words) != 3 or not words[1].isdigit() or not words[2].isdigit():
+            return []  # not what IOS prints: no finding rather than a crash
+        seconds = int(words[1]) * 60 + int(words[2])
+        if seconds == 0:
+            problem = f"{section} has '{timeout_line}': idle sessions never close."
+        elif seconds > MAX_EXEC_TIMEOUT_SECONDS:
+            problem = f"{section} has '{timeout_line}': idle sessions stay open longer than 5 minutes."
+        else:
+            return []  # 5 minutes or less: no finding
+    return [
+        Finding(
+            rule="exec-timeout",
+            host_ip=host_ip,
+            severity=Severity.LOW,
+            problem=problem,
+            fix=f"configure terminal\n{section}\n exec-timeout 5 0\nend\ncopy running-config startup-config",
+            where=section,
+            origin_command="show running-config",
+        )
+    ]
+
+
+def check_lines(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
+    """Every "line ..." section once: the line checks that apply to its kind of line are called on it.
+
+    vty: vty-telnet, vty-access-class and exec-timeout. con and aux: exec-timeout. Which check applies to which
+    line is decided only here; each check only looks at the one section it gets. The weak-password rule also
+    reads lines, but not only lines (enable, username), so it runs on its own."""
+    defined_acls = get_defined_acls(facts)  # once, for every vty section
     findings = []
     for section in facts.sections:
-        if not (section.startswith("line con") or section.startswith("line aux") or section.startswith("line vty")):
+        if not section.startswith("line "):
             continue
         lines = facts.sections[section]
-        if "no exec" in lines:
-            continue  # no EXEC session on this line, so nothing to time out
-        if section.startswith("line vty") and "transport input none" in lines:
-            continue  # nobody can log in remotely on these lines
-        timeout_line = None  # the exec-timeout line as printed, None = the section has none
-        for line in lines:
-            if line.startswith("exec-timeout ") or line == "no exec-timeout":
-                timeout_line = line
-        if timeout_line is None:
-            problem = f"{section} has no exec-timeout line: idle sessions stay open for IOS's default of 10 minutes."
-        elif timeout_line == "no exec-timeout":
-            problem = f"{section} has 'no exec-timeout': idle sessions never close."
-        else:
-            words = timeout_line.split()  # "exec-timeout 10 30" -> ["exec-timeout", "10", "30"]
-            if len(words) == 2:
-                words.append("0")  # "exec-timeout 60": the seconds are left out, so 0
-            if len(words) != 3 or not words[1].isdigit() or not words[2].isdigit():
-                continue  # not what IOS prints: no finding rather than a crash
-            seconds = int(words[1]) * 60 + int(words[2])
-            if seconds == 0:
-                problem = f"{section} has '{timeout_line}': idle sessions never close."
-            elif seconds > MAX_EXEC_TIMEOUT_SECONDS:
-                problem = f"{section} has '{timeout_line}': idle sessions stay open longer than 5 minutes."
-            else:
-                continue  # 5 minutes or less: no finding
-        findings.append(
-            Finding(
-                rule="exec-timeout",
-                host_ip=host_ip,
-                severity=Severity.LOW,
-                problem=problem,
-                fix=f"configure terminal\n{section}\n exec-timeout 5 0\nend\ncopy running-config startup-config",
-                where=section,
-                origin_command="show running-config",
-            )
-        )
+        if section.startswith("line vty"):
+            findings.extend(check_vty_telnet(host_ip, section, lines))
+            findings.extend(check_vty_access_class(host_ip, section, lines, defined_acls))
+        if section.startswith("line con") or section.startswith("line aux") or section.startswith("line vty"):
+            findings.extend(check_exec_timeout(host_ip, section, lines))
     return findings
 
 
@@ -574,9 +575,7 @@ def run_running_config_rules(
     findings = []
     findings.extend(check_bpdu_guard_enabled(host_ip, facts))
     findings.extend(check_weak_password_storage(host_ip, facts))
-    findings.extend(check_vty_telnet(host_ip, facts))
-    findings.extend(check_vty_access_class(host_ip, facts))
+    findings.extend(check_lines(host_ip, facts))
     findings.extend(check_http_server(host_ip, facts))
     findings.extend(check_snmp_community(host_ip, facts))
-    findings.extend(check_exec_timeout(host_ip, facts))
     return findings

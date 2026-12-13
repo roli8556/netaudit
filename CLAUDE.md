@@ -170,9 +170,12 @@ Update this section in the commit of every step.
       "no exec", and a vty with "transport input none" (on the console it only controls reverse telnet, so the
       console is still checked: not verified on a device). Console included (decided by me). session-timeout
       and absolute-timeout: left out. Not verified: whether IOS prints "no exec-timeout" or "exec-timeout 0 0".
-  [ ] Next (idea by me 2026-12-13, to plan): one function loops over the line sections once and calls each
-      line check (weak password on lines, vty-telnet, vty-access-class, exec-timeout) per section, with an if
-      choosing which apply.
+  [x] check_lines (idea by me, 2026-12-13): loops over the "line ..." sections once and, with an if per kind of
+      line, calls the checks that apply: vty -> check_vty_telnet, check_vty_access_class, check_exec_timeout;
+      con/aux -> check_exec_timeout. Each check takes (host_ip, section, lines) and returns list[Finding];
+      check_vty_access_class also gets get_defined_acls's set (made once). The runner calls check_lines.
+      Findings now come section by section. Weak passwords stay their own rule (enable and username too).
+      A new check on line sections goes in check_lines, not in the runner.
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
   (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
@@ -182,7 +185,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1026 passed.
+  Expected: 1027 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on
