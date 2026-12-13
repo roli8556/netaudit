@@ -214,11 +214,16 @@ Update this section in the commit of every step.
       safe_cell: a cell starting with = + - @ tab or \r gets a ' in front (FORMULA_START, OWASP). Unknown
       hostname = empty cell (inline, no helper: decided by me). reached_hosts and host_findings shared by both
       formats; report_text says "1 finding".
-  [ ] R3 Project.export_report
-      (check, build, write with "x", SECURITY log)  [ ] R4a choose_scan (refactor of run_check_scan_menu)
+  [x] R3 (2026-12-13): Project.export_report(scan, folder, kind, advisories_checked) -> Path: checks the scan (all
+      hosts), hostnames from self.hosts, writes <project folder>_<scan time>_report_exported-<export time>.<kind>
+      (export time in the name: decided by me) with "x" and newline="", txt utf-8, csv utf-8-sig (BOM for
+      Excel). Logs "Exported an unencrypted ... report to <path>", PROJECT, SECURITY (decided by me). The project
+      folder's name, not config.name (any text, may hold / or :). advisories_checked from the menu (decided by
+      me). Tests fix datetime.now() with FixedDatetime (a datetime subclass) through monkeypatch.
+  [ ] R4a choose_scan (refactor of run_check_scan_menu)
   [ ] R4b "R. Export report" in the scan menu
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1090 passed.
+  Expected: 1099 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

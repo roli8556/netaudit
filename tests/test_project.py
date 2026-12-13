@@ -1233,3 +1233,104 @@ def test_run_scan_scans_only_the_hosts_that_connected(created: Project, host: Ho
     created.run_scan(scan)
     assert list(scan.outputs) == ["192.0.2.11"]
     assert scan.errors == {}
+
+
+SCANNED = datetime(2026, 12, 13, 14, 2, 11)
+EXPORTED = datetime(2026, 12, 13, 15, 30, 0)
+
+
+class FixedDatetime(datetime):
+    """datetime whose now() is always EXPORTED, so an exported file's name is known in advance."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        """EXPORTED instead of the clock."""
+        return EXPORTED
+
+
+@pytest.fixture
+def export_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """An empty folder to export to, with datetime.now() in project.py fixed at EXPORTED."""
+    monkeypatch.setattr(project_module, "datetime", FixedDatetime)
+    folder = tmp_path / "out"
+    folder.mkdir()
+    return folder
+
+
+@pytest.mark.parametrize("kind", ["txt", "csv"])
+def test_export_report_writes_a_new_file_and_logs_it(
+    created: Project, no_advisory_data: None, export_folder: Path, kind: str
+) -> None:
+    """The file is in the chosen folder, named after the project folder, the scan and the export, and logged as
+    SECURITY."""
+    scan = StaticScan(performed_at=SCANNED, outputs={"192.0.2.11": {}})
+    path = created.export_report(scan, export_folder, kind, False)
+    assert path == export_folder / f"bank_2026-12-13_14-02-11_report_exported-2026-12-13_15-30-00.{kind}"
+    assert path.is_file()
+    last = created.log.entries[-1]
+    assert (last.level, last.category) == (LogLevel.SECURITY, LogCategory.PROJECT)
+    assert last.message == f"Exported an unencrypted {kind} report to {path}"
+
+
+def test_exported_text_report_holds_the_findings_and_hostnames(
+    created: Project, host: Host, no_advisory_data: None, export_folder: Path
+) -> None:
+    """The scan is checked before writing: the report has its finding, the project's hostname and export time."""
+    host.hostname = "SW1"
+    created.add_host(host)
+    outputs = {"192.0.2.11": {"show version": "Configuration register is 0x2142"}}
+    scan = StaticScan(performed_at=SCANNED, outputs=outputs)
+    text = created.export_report(scan, export_folder, "txt", False).read_text(encoding="utf-8")
+    assert "Project:  bank\n" in text
+    assert "Exported: 2026-12-13 15:30:00\n" in text
+    assert "192.0.2.11 SW1  (1 finding)\n" in text
+    assert "  [HIGH] config-register\n" in text
+    assert "Known vulnerabilities: not checked" in text
+
+
+def test_exported_csv_keeps_its_line_endings_and_has_a_bom(
+    created: Project, no_advisory_data: None, export_folder: Path
+) -> None:
+    """Read as bytes: it starts with the UTF-8 BOM, and rows end in \\r\\n, not \\r\\r\\n."""
+    outputs = {"192.0.2.11": {"show version": "Configuration register is 0x2142"}}
+    scan = StaticScan(performed_at=SCANNED, outputs=outputs)
+    data = created.export_report(scan, export_folder, "csv", True).read_bytes()
+    assert data.startswith(b"\xef\xbb\xbfhost_ip,hostname,")
+    assert data.count(b"\r\n") == 2  # the header row and the finding row
+    assert b"\r\r\n" not in data
+
+
+def test_export_report_never_overwrites(created: Project, no_advisory_data: None, export_folder: Path) -> None:
+    """The same scan exported twice in the same second: FileExistsError, the first file unchanged, one export
+    logged."""
+    scan = StaticScan(performed_at=SCANNED, outputs={"192.0.2.11": {}})
+    path = created.export_report(scan, export_folder, "txt", True)
+    first = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        created.export_report(scan, export_folder, "txt", True)
+    assert path.read_bytes() == first
+    exports = [entry for entry in created.log.entries if entry.message.startswith("Exported")]
+    assert len(exports) == 1
+
+
+@pytest.mark.parametrize("kind", ["pdf", "TXT", ""])
+def test_export_report_refuses_another_kind(
+    created: Project, no_advisory_data: None, export_folder: Path, kind: str
+) -> None:
+    """Only txt and csv: a ValueError, nothing checked, written or logged."""
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError, match="A report is txt or csv"):
+        created.export_report(StaticScan(outputs={"192.0.2.11": {}}), export_folder, kind, True)
+    assert list(export_folder.iterdir()) == []
+    assert len(created.log.entries) == entries_before
+
+
+def test_export_report_refuses_a_folder_that_does_not_exist(
+    created: Project, no_advisory_data: None, tmp_path: Path
+) -> None:
+    """A ValueError, nothing written or logged."""
+    entries_before = len(created.log.entries)
+    with pytest.raises(ValueError, match="is not a folder"):
+        created.export_report(StaticScan(outputs={"192.0.2.11": {}}), tmp_path / "missing", "txt", True)
+    assert not (tmp_path / "missing").exists()
+    assert len(created.log.entries) == entries_before

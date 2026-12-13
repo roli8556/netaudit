@@ -11,6 +11,7 @@ from netaudit.enc_handler import EncHandler
 from netaudit.host import Host, is_valid_host_public_key
 from netaudit.log import LogCategory, LogEntry, LogLevel, ProjectLog
 from netaudit.parsers import ParseShowPrivilege, ParseShowVersion
+from netaudit.report import report_csv, report_text
 from netaudit.scans.scans import SCAN_TYPES, Scan
 
 
@@ -340,6 +341,45 @@ class Project:
         if host_ip is not None:
             name = f"{name} for {host_ip}"
         self.log.write(LogEntry(f"Checked {name}: {scan.findings_summary()}", LogCategory.CHECK), self.enc_handler)
+
+    def export_report(self, scan: Scan, folder: Path, kind: str, advisories_checked: bool) -> Path:
+        """Check the scan for every host, write its report as an UNENCRYPTED file in folder, log it and return the
+        file's path. Only on the user's explicit request: the file lists this network's weaknesses in plain text.
+
+        kind is "txt" (report_text) or "csv" (report_csv). advisories_checked says whether advisory data existed
+        (the menu knows): the text report then says known vulnerabilities were not checked. The file is named
+        <project folder>_<scan time>_report_exported-<export time>.<kind>: the project folder's name was checked
+        as a safe folder name when the project was created, the project's own name (any printable text) may hold
+        / or :. Never overwrites: FileExistsError if that file exists (two exports of a scan in the same second).
+        Raises ValueError for another kind or a folder that isn't a directory, and OSError if writing fails; then
+        nothing is logged (the check is logged by check_scan)."""
+        if kind != "txt" and kind != "csv":
+            raise ValueError(f"A report is txt or csv, not {kind!r}")
+        if not folder.is_dir():
+            raise ValueError(f"{folder} is not a folder")
+        self.check_scan(scan)  # findings aren't saved: worked out again, for every host
+        hostnames = {}  # IP -> the name read from the device, None if not read yet
+        for host in self.hosts:
+            hostnames[host.ip] = host.hostname
+        exported_at = datetime.now()  # one time for the file name and the report's header
+        if kind == "txt":
+            text = report_text(scan, self.config.name, hostnames, exported_at, advisories_checked)
+            encoding = "utf-8"
+        else:
+            text = report_csv(scan, hostnames)
+            encoding = "utf-8-sig"  # with a BOM, so Excel reads it as UTF-8 and doesn't garble non-ASCII text
+        path = folder / (
+            f"{self.path.name}_{scan.performed_at:%Y-%m-%d_%H-%M-%S}"
+            f"_report_exported-{exported_at:%Y-%m-%d_%H-%M-%S}.{kind}"
+        )
+        # x: never overwrite. newline="": write the text's line endings as they are (CSV's \r\n not doubled).
+        with path.open("x", encoding=encoding, newline="") as file:
+            file.write(text)
+        self.log.write(
+            LogEntry(f"Exported an unencrypted {kind} report to {path}", LogCategory.PROJECT, LogLevel.SECURITY),
+            self.enc_handler,
+        )
+        return path
 
     @classmethod
     def create(cls, path: Path, config: ProjectConfig, password: str) -> "Project":
