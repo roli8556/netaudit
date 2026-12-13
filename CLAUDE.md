@@ -186,7 +186,10 @@ Update this section in the commit of every step.
       Mode "trunk" (decided by me: configured, even if down; a dynamic port that negotiated a trunk only gets
       B1's finding). Native VLAN 1 untagged = one finding per port; "Administrative Native VLAN tagging:
       enabled" = none (decided by me). SW1 has no configured trunk now, so no finding.
-  [ ] B3 access-vlan-1
+  [x] B3 access-vlan-1 (2026-12-13, MEDIUM, decided by me): check_access_vlan, every port in VLAN 1 (decided by
+      me): Administrative Mode "static access" (also down or shut down: not visible in this command), or
+      dynamic and not trunking now. Trunks, private VLAN and routed ports are left out (their Access Mode VLAN
+      isn't used). SW1: Et0/1 and Et0/3 (dynamic auto, working as access in VLAN 1).
   show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up (MEDIUM, decided by me).
   Left out of v1: vtp-server-client, port-security, ssh-version.
   Findings never quote a password, hash or SNMP community.
@@ -195,7 +198,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 1049 passed.
+  Expected: 1061 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

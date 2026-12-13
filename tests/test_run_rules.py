@@ -163,6 +163,17 @@ def test_run_rules_runs_the_native_vlan_rule_on_show_interfaces_switchport() -> 
     assert [finding.rule for finding in run_rules("192.0.2.11", outputs, None, NOW)] == ["native-vlan-1"]
 
 
+def test_run_rules_runs_the_access_vlan_rule_on_show_interfaces_switchport() -> None:
+    """A static access port in VLAN 1 is found through run_rules (no DTP: it doesn't negotiate)."""
+    outputs = {
+        "show interfaces switchport": (
+            "Name: Et0/1\nAdministrative Mode: static access\nNegotiation of Trunking: Off\n"
+            "Access Mode VLAN: 1 (default)\n"
+        )
+    }
+    assert [finding.rule for finding in run_rules("192.0.2.11", outputs, None, NOW)] == ["access-vlan-1"]
+
+
 def test_run_rules_with_only_show_cdp_neighbors_detail_finds_nothing_yet() -> None:
     """Its facts are parsed on their own, but no rule uses them yet."""
     assert run_rules("192.0.2.11", {"show cdp neighbors detail": ""}, None, NOW) == []

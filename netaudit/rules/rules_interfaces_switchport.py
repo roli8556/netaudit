@@ -118,3 +118,49 @@ def check_native_vlan(host_ip: str, facts: ParseShowInterfacesSwitchport) -> lis
             )
         )
     return findings
+
+
+def check_access_vlan(host_ip: str, facts: ParseShowInterfacesSwitchport) -> list[Finding]:
+    """Ports whose traffic goes into VLAN 1, the default VLAN: every unconfigured port lands there, the switches'
+    control traffic (CDP, VTP, DTP, STP) travels in it, and it is usually the trunks' native VLAN.
+
+    A port's Access Mode VLAN is used when it is configured as an access port ("static access"), or when it is
+    dynamic and not trunking now (working as access, or down: it lands in that VLAN when the link comes up).
+    Trunks, private VLAN ports and routed ports print an Access Mode VLAN too, but don't use it: left out. One
+    MEDIUM finding per port in VLAN 1. The command doesn't show whether a port is shut down, so an unused port
+    is reported too (a "no shutdown" would put it in VLAN 1). A missing or empty VLAN line: no finding."""
+    findings = []
+    for port in facts.ports:
+        fields = facts.ports[port]
+        if "Administrative Mode" not in fields:
+            continue  # not a switch port, or the mode isn't printed
+        mode = fields["Administrative Mode"]
+        trunking_now = "Operational Mode" in fields and fields["Operational Mode"].startswith("trunk")
+        uses_access_vlan = mode == "static access" or (mode in DTP_DYNAMIC_MODES and not trunking_now)
+        if not uses_access_vlan:
+            continue  # a trunk, a private VLAN port, or a dynamic port that is trunking
+        if "Access Mode VLAN" not in fields:
+            continue  # nothing to judge
+        words = fields["Access Mode VLAN"].split()  # "1 (default)" -> ["1", "(default)"]
+        if len(words) == 0 or words[0] != "1":
+            continue  # another VLAN, or nothing printed: no finding
+        findings.append(
+            Finding(
+                rule="access-vlan-1",
+                host_ip=host_ip,
+                severity=Severity.MEDIUM,
+                problem=(
+                    f"Port {port} is in VLAN 1, the default VLAN: its users share it with the switches' control "
+                    "traffic and, usually, the trunks' native VLAN."
+                ),
+                fix=(
+                    "Put it in the VLAN its users belong in. If the port is unused, put it in an unused parking "
+                    "VLAN and shut it down.\n"
+                    f"configure terminal\ninterface {port}\n switchport access vlan <VLAN>\nend\n"
+                    "copy running-config startup-config"
+                ),
+                where=port,
+                origin_command="show interfaces switchport",
+            )
+        )
+    return findings

@@ -7,7 +7,7 @@ import pytest
 
 from netaudit.findings import Severity
 from netaudit.parsers import ParseShowInterfacesSwitchport
-from netaudit.rules.rules_interfaces_switchport import check_dtp, check_native_vlan
+from netaudit.rules.rules_interfaces_switchport import check_access_vlan, check_dtp, check_native_vlan
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -18,6 +18,7 @@ def switchport(
     negotiation: str,
     native_vlan: str = "1 (default)",
     native_tagging: str = "disabled",
+    access_vlan: str = "1 (default)",
 ) -> ParseShowInterfacesSwitchport:
     """Parsed output for one port, Et0/1, with only the lines the rules read."""
     return ParseShowInterfacesSwitchport(
@@ -28,6 +29,7 @@ def switchport(
         f"Negotiation of Trunking: {negotiation}\n"
         f"Trunking Native Mode VLAN: {native_vlan}\n"
         f"Administrative Native VLAN tagging: {native_tagging}\n"
+        f"Access Mode VLAN: {access_vlan}\n"
     )
 
 
@@ -110,3 +112,43 @@ def test_lab_sample_has_no_trunk_so_no_native_vlan_finding() -> None:
     """SW1's ports are all access or dynamic auto now (no configured trunk): no finding."""
     output = (SAMPLES / "show_interfaces_switchport_iol_l2.txt").read_text(encoding="utf-8")
     assert check_native_vlan("192.0.2.11", ParseShowInterfacesSwitchport(output)) == []
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        switchport("static access", "static access", "Off"),  # configured access port
+        switchport("static access", "down", "Off"),  # configured access port, link down
+        switchport("dynamic auto", "static access", "On"),  # dynamic, working as access
+        switchport("dynamic desirable", "down", "On"),  # dynamic, down: lands in VLAN 1 when it comes up
+    ],
+)
+def test_port_in_vlan_1_is_a_medium_finding(facts: ParseShowInterfacesSwitchport) -> None:
+    """Every port whose traffic goes into its access VLAN, when that is VLAN 1."""
+    findings = check_access_vlan("192.0.2.11", facts)
+    assert [(finding.where, finding.severity) for finding in findings] == [("Et0/1", Severity.MEDIUM)]
+    assert findings[0].rule == "access-vlan-1"
+    assert "interface Et0/1\n switchport access vlan <VLAN>\n" in findings[0].fix
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        switchport("static access", "static access", "Off", access_vlan="99 (MGMT)"),  # another VLAN
+        switchport("trunk", "trunk", "Off"),  # a trunk prints access VLAN 1 but doesn't use it
+        switchport("dynamic auto", "trunk", "On"),  # dynamic and trunking now
+        switchport("private-vlan host", "private-vlan host", "Off"),  # a private VLAN host port
+        ParseShowInterfacesSwitchport("Name: Et0/1\nSwitchport: Disabled\n"),  # a routed port
+        ParseShowInterfacesSwitchport("Name: Et0/1\nAdministrative Mode: static access\n"),  # no VLAN line
+    ],
+)
+def test_ports_not_using_vlan_1_are_no_finding(facts: ParseShowInterfacesSwitchport) -> None:
+    """Another VLAN, or a port that doesn't use its access VLAN: nothing to report."""
+    assert check_access_vlan("192.0.2.11", facts) == []
+
+
+def test_lab_sample_dynamic_ports_are_in_vlan_1() -> None:
+    """On SW1, Et0/0 and Et0/2 are in VLAN 99; Et0/1 and Et0/3 are dynamic auto, working as access in VLAN 1."""
+    output = (SAMPLES / "show_interfaces_switchport_iol_l2.txt").read_text(encoding="utf-8")
+    findings = check_access_vlan("192.0.2.11", ParseShowInterfacesSwitchport(output))
+    assert [finding.where for finding in findings] == ["Et0/1", "Et0/3"]
