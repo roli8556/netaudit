@@ -23,7 +23,11 @@ from netaudit.rules.rules_show_version import (
     check_software_age,
     check_uptime,
 )
-from netaudit.rules.rules_running_config import run_running_config_rules
+from netaudit.rules.rules_running_config import (
+    check_cdp_on_access_ports,
+    check_running_config_complete,
+    run_running_config_rules,
+)
 
 def run_rules(
     host_ip: str, outputs: dict[str, str], advisories: list[Advisory] | None, now: datetime
@@ -52,18 +56,25 @@ def run_rules(
     privilege_level = None  # unknown until show privilege says otherwise
     if "show privilege" in outputs:
         privilege_level = ParseShowPrivilege(outputs["show privilege"]).level
+    # Before the running-config too: the CDP rule needs to know what is connected to each port
+    show_cdp_neighbors_detail_facts = None  # unknown until show cdp neighbors detail says otherwise
+    if "show cdp neighbors detail" in outputs:
+        show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
     if "show running-config" in outputs:
         running_config_facts = ParseShowRunningConfig(outputs["show running-config"])
         # The guard first, then every running-config rule only if the config is complete
         findings.extend(run_running_config_rules(host_ip, running_config_facts, privilege_level))
+        # Rules that read the running-config AND another command: here, where every command's facts are, and
+        # behind the same guard. Its finding is already in findings: this only asks whether there was one.
+        if check_running_config_complete(host_ip, running_config_facts, privilege_level) == []:
+            findings.extend(
+                check_cdp_on_access_ports(host_ip, running_config_facts, show_cdp_neighbors_detail_facts)
+            )
     if "show interfaces switchport" in outputs:
         show_interfaces_switchport_facts = ParseShowInterfacesSwitchport(outputs["show interfaces switchport"])
         # No rules on it yet: check_dtp (R5d) comes here.
     if "show interfaces" in outputs:
         show_interfaces_facts = ParseShowInterfaces(outputs["show interfaces"])
-        # No rules on it yet.
-    if "show cdp neighbors detail" in outputs:
-        show_cdp_neighbors_detail_facts = ParseShowCdpNeighborsDetail(outputs["show cdp neighbors detail"])
         # No rules on it yet.
     if "show vlan" in outputs:
         show_vlan_facts = ParseShowVlan(outputs["show vlan"])

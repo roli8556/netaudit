@@ -88,7 +88,7 @@ def test_run_rules_runs_the_bpdu_guard_rule_on_the_running_config() -> None:
     outputs = {
         "show privilege": "Current privilege level is 15\n",
         "show running-config": (
-            "interface Ethernet0/2\n switchport mode access\n"
+            "interface Ethernet0/2\n switchport mode access\n no cdp enable\n"  # no cdp: only BPDU guard
             "no ip http server\nno ip http secure-server\n"  # so http-server finds nothing
             "end\n"
         ),
@@ -136,6 +136,7 @@ def test_run_rules_runs_every_running_config_rule() -> None:
     findings = run_rules("192.0.2.11", outputs, None, NOW)
     assert sorted(finding.rule for finding in findings) == [
         "bpdu-guard",
+        "cdp-on-access-ports",
         "http-server",
         "snmp-community",
         "vty-access-class",
@@ -173,3 +174,33 @@ def test_run_rules_with_only_show_spanning_tree_finds_nothing_yet() -> None:
 def test_run_rules_with_only_show_vtp_status_finds_nothing_yet() -> None:
     """Its facts are parsed on their own, but no rule uses them yet."""
     assert run_rules("192.0.2.11", {"show vtp status": ""}, None, NOW) == []
+
+
+CDP_ROUTER_ON_ET02 = (
+    "-------------------------\n"
+    "Device ID: Router.example.com\n"
+    "Platform: cisco Router,  Capabilities: Router \n"
+    "Interface: Ethernet0/2,  Port ID (outgoing port): GigabitEthernet0/1\n"
+)
+ACCESS_PORT_CONFIG = (
+    "interface Ethernet0/2\n switchport mode access\n spanning-tree bpduguard enable\n"
+    "no ip http server\nno ip http secure-server\n"  # so only the CDP rule can find something
+    "end\n"
+)
+
+
+def test_run_rules_passes_the_cdp_neighbors_to_the_cdp_rule() -> None:
+    """The same scan's CDP output reaches the rule: a router on the access port means no finding, and without
+    the CDP output the port is reported."""
+    outputs = {"show privilege": "Current privilege level is 15\n", "show running-config": ACCESS_PORT_CONFIG}
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert [finding.rule for finding in findings] == ["cdp-on-access-ports"]
+    outputs["show cdp neighbors detail"] = CDP_ROUTER_ON_ET02
+    assert run_rules("192.0.2.11", outputs, None, NOW) == []
+
+
+def test_run_rules_below_level_15_does_not_run_the_cdp_rule() -> None:
+    """The CDP rule is behind the guard too: level 1 gives only the guard's finding."""
+    outputs = {"show privilege": "Current privilege level is 1\n", "show running-config": ACCESS_PORT_CONFIG}
+    findings = run_rules("192.0.2.11", outputs, None, NOW)
+    assert [finding.rule for finding in findings] == ["running-config-complete"]

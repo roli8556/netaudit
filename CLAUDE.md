@@ -119,6 +119,9 @@ Update this section in the commit of every step.
   privilege get the INFO finding (accepted). [x] Both functions written and tested (2026-12-10).
   [x] Wired into run_rules (2026-12-10): the show privilege block moved above the running-config block.
   A new running-config rule goes in run_running_config_rules, below the guard, never in run_rules.
+  Exception (decided by me 2026-12-13): a rule that reads the running-config AND another command is called
+  in run_rules, right below the runner, behind `if check_running_config_complete(...) == []` (the guard
+  runs twice, its finding is added once), so the runner never takes other commands' facts.
 - v1 rules (decided by me 2026-12-10), one step each, in this order. Running-config rules in
   rules_running_config.py, below the guard in run_running_config_rules:
   [x] A1 bpdu-guard fix (R4b, 2026-12-10): protected = own "spanning-tree bpduguard enable", or the global
@@ -153,7 +156,15 @@ Update this section in the commit of every step.
       GUESSABLE_COMMUNITIES extended by me (defaults, common passwords, number runs). A string not in it gets
       "netaudit only compares the string with a list of common ones" in the problem: not judged strong.
       Known limit: an ACL named "view" or "ipv6" would be misread (IOS probably refuses those names).
-  [ ] A7 cdp-on-access-ports  [ ] A8 exec-timeout
+  [x] A7 cdp-on-access-ports (2026-12-13): check_cdp_on_access_ports(host_ip, facts, cdp_facts), the first rule
+      on two commands (called from run_rules, see the exception above). An access port ("switchport mode
+      access") without "no cdp enable" is one MEDIUM finding per port (decided by me), none if "no cdp run".
+      A port where the same scan's CDP sees a Router, Switch or Phone (CDP_NEEDED_CAPABILITIES) is left out
+      (decided by me: an access switch or router on an access port uses CDP, a phone needs it). No CDP output
+      (None): reported, "unknown" in the text. CDP can be faked to hide a port (accepted). LLDP: left out of v1.
+      In the lab both access ports have a network neighbor, so no finding. The CDP block in run_rules moved
+      above the running-config block.
+  [ ] A8 exec-timeout
   show interfaces switchport (new rules_interfaces_switchport.py): [ ] B1 dtp  [ ] B2 native-vlan-1 (MEDIUM,
   decided by me)  [ ] B3 access-vlan-1. show interfaces (new rules_show_interfaces.py): [ ] C1 unused-port-up
   (MEDIUM, decided by me). Left out of v1: vtp-server-client, port-security, ssh-version.
@@ -163,7 +174,7 @@ Update this section in the commit of every step.
   run_rules too: a running-config rule adds its problem to test_run_rules_runs_every_running_config_rule.
 - v1 after the rules: the report.
 - Activate the venv (`.\.venv\Scripts\Activate.ps1`), then run `python -m pytest`.
-  Expected: 997 passed.
+  Expected: 1011 passed.
   On a new machine, `pip install -r requirements.txt` first.
 - Done 2026-11-30 (all committed, details under "In progress" below): run with READ_COMMANDS; CommandFailed and
   ConnectFailed; StaticScan (outputs, errors, collect by topic, summary, check, findings); connectivity check on

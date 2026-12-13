@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from netaudit.findings import Severity
-from netaudit.parsers import ParseShowRunningConfig
+from netaudit.parsers import ParseShowCdpNeighborsDetail, ParseShowRunningConfig
 from netaudit.rules.rules_running_config import (
     check_bpdu_guard_enabled,
+    check_cdp_on_access_ports,
     check_http_server,
     check_running_config_complete,
     check_snmp_community,
@@ -499,3 +500,67 @@ def test_runner_at_level_15_runs_the_snmp_community_rule() -> None:
     facts = ParseShowRunningConfig("snmp-server community Xy7community-ro RO\n" + HTTP_OFF + "end\n")
     rules = [finding.rule for finding in run_running_config_rules("192.0.2.11", facts, 15)]
     assert rules == ["snmp-community"]
+
+
+def cdp_output(interface: str, capabilities: str) -> ParseShowCdpNeighborsDetail:
+    """Parsed show cdp neighbors detail with one neighbor on our interface: only the lines the rule reads."""
+    return ParseShowCdpNeighborsDetail(
+        "-------------------------\n"
+        "Device ID: Neighbor.example.com\n"
+        f"Platform: cisco Device,  Capabilities: {capabilities} \n"
+        f"Interface: {interface},  Port ID (outgoing port): GigabitEthernet0/1\n"
+    )
+
+
+ACCESS_PORT_ET02 = "interface Ethernet0/2\n switchport mode access\n"
+
+
+def test_access_port_without_cdp_data_is_a_medium_finding() -> None:
+    """No CDP output in the scan: what is connected is unknown, so the port is reported, and the text says so."""
+    findings = check_cdp_on_access_ports("192.0.2.11", ParseShowRunningConfig(ACCESS_PORT_ET02), None)
+    assert [(finding.severity, finding.where) for finding in findings] == [(Severity.MEDIUM, "Ethernet0/2")]
+    assert findings[0].rule == "cdp-on-access-ports"
+    assert "unknown" in findings[0].problem
+
+
+@pytest.mark.parametrize(
+    "cdp_facts",
+    [
+        ParseShowCdpNeighborsDetail(""),  # CDP output without neighbors
+        cdp_output("Ethernet0/3", "Router Switch"),  # a switch, but on another port
+        cdp_output("Ethernet0/2", "Host"),  # a PC on this port
+    ],
+)
+def test_access_port_without_a_network_neighbor_is_a_medium_finding(cdp_facts: ParseShowCdpNeighborsDetail) -> None:
+    """CDP output that shows no router, switch or phone on the port: CDP isn't needed there."""
+    findings = check_cdp_on_access_ports("192.0.2.11", ParseShowRunningConfig(ACCESS_PORT_ET02), cdp_facts)
+    assert [(finding.severity, finding.where) for finding in findings] == [(Severity.MEDIUM, "Ethernet0/2")]
+    assert "unknown" not in findings[0].problem
+
+
+@pytest.mark.parametrize("capabilities", ["Router", "Switch IGMP", "Host Phone Two-port Mac Relay"])
+def test_access_port_with_a_router_switch_or_phone_is_no_finding(capabilities: str) -> None:
+    """CDP is used on the port: a network device, or a phone learning its voice VLAN."""
+    cdp_facts = cdp_output("Ethernet0/2", capabilities)
+    assert check_cdp_on_access_ports("192.0.2.11", ParseShowRunningConfig(ACCESS_PORT_ET02), cdp_facts) == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        ACCESS_PORT_ET02 + " no cdp enable\n",  # off on the port
+        "no cdp run\n" + ACCESS_PORT_ET02,  # off on the whole device
+        "interface Ethernet0/2\n switchport mode trunk\n",  # a trunk
+        "interface Ethernet0/2\n description no mode line\n",  # no mode line (DTP)
+    ],
+)
+def test_ports_with_cdp_off_or_not_access_are_no_finding(config: str) -> None:
+    """CDP turned off, or not an access port: nothing to report."""
+    assert check_cdp_on_access_ports("192.0.2.11", ParseShowRunningConfig(config), None) == []
+
+
+def test_lab_sample_access_ports_have_network_neighbors() -> None:
+    """In the lab, Et0/0 has a switch and Et0/2 a router on the other end: CDP is used on both."""
+    facts = ParseShowRunningConfig((SAMPLES / "show_running_config_iol_l2.txt").read_text(encoding="utf-8"))
+    cdp_text = (SAMPLES / "show_cdp_neighbors_detail_iol_l2.txt").read_text(encoding="utf-8")
+    assert check_cdp_on_access_ports("192.0.2.11", facts, ParseShowCdpNeighborsDetail(cdp_text)) == []

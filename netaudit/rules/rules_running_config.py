@@ -2,7 +2,7 @@
 problems it finds, as a list of Findings. An empty list means the rule found nothing."""
 
 from netaudit.findings import Finding, Severity
-from netaudit.parsers import ParseShowRunningConfig
+from netaudit.parsers import ParseShowCdpNeighborsDetail, ParseShowRunningConfig
 
 
 def check_bpdu_guard_enabled(host_ip: str, facts: ParseShowRunningConfig) -> list[Finding]:
@@ -390,6 +390,70 @@ def check_snmp_community(host_ip: str, facts: ParseShowRunningConfig) -> list[Fi
                     "copy running-config startup-config"
                 ),
                 where=where,
+                origin_command="show running-config",
+            )
+        )
+    return findings
+
+
+# CDP capabilities of a neighbor that uses CDP on purpose: other network devices, and IP phones (they learn their
+# voice VLAN and power from it). A neighbor with only "Host" (a PC, a printer) doesn't need it.
+CDP_NEEDED_CAPABILITIES = ("Router", "Switch", "Phone")
+
+
+def check_cdp_on_access_ports(
+    host_ip: str, facts: ParseShowRunningConfig, cdp_facts: ParseShowCdpNeighborsDetail | None
+) -> list[Finding]:
+    """Access ports that send CDP: the device's name, model, IOS version and addresses, unauthenticated, to
+    whatever is plugged in. One MEDIUM finding per port.
+
+    Reads two commands, so run_rules calls it (not run_running_config_rules), behind the same guard.
+    CDP is on by default, globally and per interface, so only the "off" lines are printed: "no cdp run" (no
+    finding at all) and the port's "no cdp enable" (no finding for that port). Ports are chosen as in the BPDU
+    rule: "switchport mode access" only. cdp_facts is the same scan's show cdp neighbors detail, None = not
+    collected or failed. A port where CDP sees a router, switch or phone is left out: CDP is used there. CDP can
+    be faked, so a device that claims to be a switch hides its port (accepted: an audit, not a defence)."""
+    if "no cdp run" in facts.sections:
+        return []  # CDP is off on the whole device
+    # Our ports with a neighbor that needs CDP. Both outputs print long names ("Ethernet0/2"), so they match.
+    ports_needing_cdp = set()
+    if cdp_facts is not None:
+        for link in cdp_facts.links:
+            for capability in link.remote_capabilities:
+                if capability in CDP_NEEDED_CAPABILITIES:
+                    ports_needing_cdp.add(link.local_interface)
+    findings = []
+    for section in facts.sections:
+        if not section.startswith("interface "):
+            continue
+        interface_name = section.split()[1]
+        lines = facts.sections[section]
+        if "switchport mode access" not in lines or "no cdp enable" in lines:
+            continue  # not an access port, or CDP is already off on it
+        if interface_name in ports_needing_cdp:
+            continue  # a router, switch or phone uses CDP here
+        if cdp_facts is None:
+            neighbor = (
+                "This scan has no CDP neighbors (show cdp neighbors detail missing or failed), so what is "
+                "connected is unknown: check before turning CDP off."
+            )
+        else:
+            neighbor = "CDP sees no router, switch or phone on it."
+        findings.append(
+            Finding(
+                rule="cdp-on-access-ports",
+                host_ip=host_ip,
+                severity=Severity.MEDIUM,
+                problem=(
+                    f"Access port {interface_name} sends CDP: anyone plugged in learns the device's name, model, "
+                    f"IOS version and addresses. {neighbor}"
+                ),
+                fix=(
+                    "If a Cisco IP phone or access point is connected, keep CDP (or move it to LLDP-MED first).\n"
+                    f"configure terminal\ninterface {interface_name}\n no cdp enable\nend\n"
+                    "copy running-config startup-config"
+                ),
+                where=interface_name,
                 origin_command="show running-config",
             )
         )
